@@ -83,6 +83,10 @@ legend { font-weight: 600; padding: 0 6px; }
 fieldset p { color: var(--dim); font-size: .92rem; }
 fieldset label:not(.check) { display: grid; gap: 3px; width: 100%; font-size: .92rem; }
 fieldset input:not([type=checkbox]) { background: var(--deep); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; width: 100%; }
+.command { width: 100%; display: flex; flex-direction: column; gap: 7px; font-size: .92rem; }
+.command:empty { display: none; }
+.command div { display: flex; gap: 8px; align-items: stretch; }
+.command code { flex: 1; min-width: 0; background: var(--deep); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; overflow-wrap: anywhere; user-select: all; }
 .note { overflow-wrap: anywhere; }
 .note.bad { color: var(--bad); } .note.good { color: var(--good); }
 menu { display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 0; }

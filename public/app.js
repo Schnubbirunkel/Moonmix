@@ -216,8 +216,26 @@ const values = () => {
   if (f.openaiKey.value) out.openaiKey = f.openaiKey.value.trim();
   return out;
 };
+const INSTALL = {
+  claude: ['curl -fsSL https://claude.ai/install.sh | bash', 'irm https://claude.ai/install.ps1 | iex'],
+  agy: ['curl -fsSL https://antigravity.google/cli/install.sh | bash', 'irm https://antigravity.google/cli/install.ps1 | iex'],
+};
+/** Ready-made commands to install and sign in to a missing program. */
+function drawCommands(box, missing) {
+  const win = state.platform === 'win32', tool = box.dataset.tool;
+  const line = (text) => {
+    const row = el('div'), copy = el('button', '', t('copy'));
+    copy.type = 'button';
+    copy.onclick = async () => { try { await navigator.clipboard.writeText(text); } catch { getSelection().selectAllChildren(row.firstChild); document.execCommand('copy'); } copy.textContent = t('copied'); setTimeout(() => { copy.textContent = t('copy'); }, 1500); };
+    row.append(el('code', '', text), copy);
+    return row;
+  };
+  box.replaceChildren(...(missing ? [el('p', '', t(win ? 'step_win' : 'step_mac')), line(INSTALL[tool][win ? 1 : 0]), el('p', '', t('step_login')), line(tool)] : []));
+}
 function drawSettings() {
   const p = state.providers;
+  drawCommands($('.command[data-tool=claude]'), !p.claude);
+  drawCommands($('.command[data-tool=agy]'), !p.agy);
   $('#claude-help').textContent = t(p.claude ? 'claude_ok' : 'claude_missing');
   $('#gemini-help').textContent = t(!p.agy ? 'agy_missing' : p.agySetUp ? 'agy_ok' : 'agy_setup');
   $('#setup-gemini').textContent = t(p.agySetUp ? 'agy_off' : 'agy_on');

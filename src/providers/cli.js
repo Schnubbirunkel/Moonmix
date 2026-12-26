@@ -17,7 +17,7 @@ export function findProgram(name, custom) {
 // Every argument is ours, never the user's text: that goes through stdin.
 const quote = (a) => `"${a.replace(/"/g, '""')}"`;
 export function start(program, args, options) {
-  if (WIN && /\.cmd$/i.test(program)) return spawn(`"${quote(program)} ${args.map(quote).join(' ')}"`, { ...options, shell: true, windowsHide: true });
+  if (WIN && /\.cmd$/i.test(program)) return spawn(`${quote(program)} ${args.map(quote).join(' ')}`, { ...options, shell: true, windowsHide: true });
   return spawn(program, args, { ...options, windowsHide: true });
 }
 export function stop(child) {

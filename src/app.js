@@ -134,7 +134,7 @@ export class App {
     const s = this.store.settings;
     return {
       settings: this.publicSettings(), references: this.store.references, log: this.log, running: Boolean(this.running), history: this.history.key?.startsWith(`${daw}:`) ? this.history.view() : null, demo: this.demo,
-      reaperDir: defaultReaperDir(),
+      reaperDir: defaultReaperDir(), platform: process.platform,
       providers: { claude: Boolean(claude.find(s)), agy: Boolean(gemini.find(s)), agySetUp: gemini.isSetUp(this.mcpUrl) },
     };
   }
