@@ -11,14 +11,14 @@ import { measureFiles } from '../../src/measure.js';
 import { writeWav } from '../../src/wav.js';
 
 const dir = resolve(process.argv[2]), work = mkdtempSync(join(tmpdir(), 'mm-reaper-')), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const tone = (hz, amp) => { const x = Float32Array.from({ length: 48000 * 70 }, (_, i) => Math.sin(2 * Math.PI * hz * i / 48000) * amp); return [x, x]; };
-const track = (name, file) => `  <TRACK\n    NAME ${name}\n    <ITEM\n      POSITION 0\n      LENGTH 70\n      <SOURCE WAVE\n        FILE "${file}"\n      >\n    >\n  >\n`;
+const tone = (hz, amp) => { const x = Float32Array.from({ length: 48000 * 6 }, (_, i) => Math.sin(2 * Math.PI * hz * i / 48000) * amp); return [x, x]; };
+const track = (name, file) => `  <TRACK\n    NAME ${name}\n    <ITEM\n      POSITION 0\n      LENGTH 6\n      <SOURCE WAVE\n        FILE "${file}"\n      >\n    >\n  >\n`;
 for (const [n, hz, a] of [['a', 200, 0.3], ['b', 2000, 0.1]]) writeFileSync(join(work, `${n}.wav`), writeWav(tone(hz, a), 48000));
-writeFileSync(join(work, 'Song.rpp'), `<REAPER_PROJECT 0.1 "7.0" 1\n  SAMPLERATE 48000 0 0\n  TEMPO 120 4 4\n${track('Bass', join(work, 'a.wav'))}${['Vocal', 'V2', 'V3'].map((v) => track(v, join(work, 'b.wav'))).join('')}>\n`);
+writeFileSync(join(work, 'Song.rpp'), `<REAPER_PROJECT 0.1 "7.0" 1\n  SAMPLERATE 48000 0 0\n  TEMPO 120 4 4\n${track('Bass', join(work, 'a.wav'))}${track('Vocal', join(work, 'b.wav'))}>\n`);
 assert.ok(process.env.CI, 'This sets up REAPER in the home folder, so it runs only on the build servers.');
 const config = defaultReaperDir();
 mkdirSync(config, { recursive: true });
-writeFileSync(join(config, 'reaper.ini'), '[REAPER]\nofflineinact=1\n' + (process.env.INI ?? '').replaceAll(',', '\n') + '\n');
+writeFileSync(join(config, 'reaper.ini'), '[REAPER]\nofflineinact=1\n' + (process.env.INI ?? '') + '\n');
 installBridge(config);
 appendFileSync(join(config, 'Scripts/__startup.lua'), `
 local last
@@ -61,7 +61,7 @@ const offline = async () => { for (let i = 0; i < 60; i++) { if (Number(readFile
 await step('media go offline in the background', offline);
 await step('status', async () => console.log(await daw.status()));
 const first = await step('overview', () => daw.overview()), ids = first.channels.map((c) => c.id), [bass, vocal] = ids;
-assert.deepEqual(first.channels.map((c) => c.name), ['Bass', 'Vocal', 'V2', 'V3', 'MASTER']);
+assert.deepEqual(first.channels.map((c) => c.name), ['Bass', 'Vocal', 'MASTER']);
 let n = 0;
 const loud = async (which = ids) => {
   const to = join(work, `r${n++}`);
@@ -73,23 +73,78 @@ const loud = async (which = ids) => {
 const near = (a, b) => assert.ok(Math.abs(a - b) < 0.3, `${a} is not ${b}`);
 const before = await step('measure all tracks', loud);
 await step('measure again', async () => (await loud()).forEach((v, i) => near(v, before[i])));
-const show = async (n) => { try { const e = await daw.call('envs', { id: vocal }); console.log('##', n, 'auto', e.auto, 'vol', e.vol, e.envs.map((x) => `${x.name} mode ${x.mode} ${x.pts.join(' ')} act ${/ACT.*/.exec(x.chunk)} vis ${/VIS.*/.exec(x.chunk)} type ${/VOLTYPE.*/.exec(x.chunk)}`), 'LOUD', await loud()); } catch (e) { console.log('##', n, e.message); } };
-const three = [vocal, ids[2], ids[3]];
-const range = async (a, b) => { const to = join(work, `q${n++}`); mkdirSync(to); const f = await daw.render({ ids: three, startSec: a, stopSec: b, dir: to }); return (await measureFiles(f, { timeline: false })).map((m) => m.error ?? (m.silent ? 'SILENT' : m.lufs_integrated)); };
-const all = async (name) => { console.log('##', name, 'full', await range(0, 70), 'chorus', await range(28, 50), 'between', await range(52, 60)); };
-await daw.setMix(three.map((id, i) => ({ id, gain_db: -6 - i })), 'x');
-await all('before');
-const parts = [[28, 50], [55, 58], [60, 69]];
-for (const id of three) await daw.writeAutomation(id, { what: 'gain' }, parts.flatMap(([a, b]) => [{ sec: a - 0.5, value: 0 }, { sec: a, value: 1.5 }, { sec: b, value: 1.5 }, { sec: b + 0.5, value: 0 }]), 'Fader');
-await show('one write'); await all('one write');
-for (const id of three) await daw.clearAutomation(id, { what: 'gain' });
-await all('cleared');
-for (const id of three) for (const [a, b] of parts) await daw.writeAutomation(id, { what: 'gain' }, [{ sec: a, value: -6 }, { sec: b, value: -6 }], 'Fader');
-await show('three writes'); await all('three writes');
-for (const id of three) await daw.clearAutomation(id, { what: 'gain' });
-await daw.setMix(three.map((id, i) => ({ id, gain_db: -6 - i })), 'x');
-await all('restored');
-const h = { points: [] };
+await step('automation changes only its span', async () => {
+  const at = async (startSec, stopSec, id) => { const to = join(work, `r${n++}`); mkdirSync(to); return (await measureFiles(await daw.render({ ids: [id], startSec, stopSec, dir: to }), { timeline: false }))[0].lufs_integrated; };
+  const id = bass;
+  await daw.setMix([{ id, gain_db: -6 }], 'Levels');
+  const level = await at(0, 6, id);
+  // Twice: REAPER makes the envelope the first time.
+  for (const up of [3, 2]) {
+    await daw.writeAutomation(id, { what: 'gain' }, [{ sec: 2, value: -6 + up }, { sec: 4, value: -6 + up }], 'Chorus');
+    near(await at(2, 4, id), level + up); near(await at(0, 1.9, id), level); near(await at(4.1, 6, id), level);
+  }
+  const gain = async () => (await daw.overview()).channels.find((c) => c.id === id).gain_db;
+  assert.equal(await gain(), -6);
+  await assert.rejects(daw.writeAutomation(id, { what: 'gain' }, [{ sec: 2, value: 40 }, { sec: 4, value: 40 }], 'Chorus'), /nothing was written/);
+  near(await at(2, 4, id), level + 2);
+  await daw.clearAutomation(id, { what: 'gain' });
+  near(await at(0, 6, id), level);
+  assert.equal(await gain(), -6);
+  await daw.setMix([{ id, gain_db: 0, pan: 40 }], 'Levels');
+  const sides = async (a, b) => { const to = join(work, `r${n++}`); mkdirSync(to); return (await measureFiles(await daw.render({ ids: [id], startSec: a, stopSec: b, dir: to }), { timeline: false }))[0].left_minus_right_db ?? 0; };
+  const pan = await sides(0, 6);
+  await daw.writeAutomation(id, { what: 'pan' }, [{ sec: 2, value: 0 }, { sec: 4, value: 0 }], 'Pan');
+  console.log('left minus right', pan, await sides(0, 1.9), await sides(2, 4), await sides(4.1, 6));
+  assert.ok(pan < -1); near(await sides(2, 4), 0); near(await sides(0, 1.9), pan);
+  await daw.clearAutomation(id, { what: 'pan' });
+  near(await sides(0, 6), pan);
+  await daw.setMix([{ id, pan: 0 }], 'Levels');
+});
+const h = new History();
+await step('history begins', () => h.begin(daw));
+await sleep(300);
+await step('levels', async () => { await daw.setMix([{ id: bass, gain_db: -6 }, { id: vocal, pan: -20 }], 'Levels'); await h.add(daw, { tool: 'x' }); near((await loud([bass]))[0], before[0] - 6); });
+const bus = await step('bus, output, send', async () => { const { id } = await daw.createBus('Bus', 'Bus'); await daw.routeOutput(bass, id); await daw.setSend(vocal, id, { gain_db: -10 }, 'Send'); await daw.overview(); return id; });
+await step('render through a bus', async () => near((await loud([bus]))[0] > -60 ? 0 : 1, 0));
+await step('list plug-ins', async () => { const found = (await daw.listPlugins({ search: 'reaeq' })); assert.ok(found.length); console.log((await daw.listPlugins({ search: 'cockos' })).map((p) => p.name).join(', ')); });
+const slot = await step('load a plug-in', async () => (await daw.insertPlugin(vocal, 'ReaComp')).slot);
+await step('its controls', async () => { const p = (await daw.params(vocal, slot)).find((x) => /thresh/i.test(x.name)); console.log(await daw.setParams(vocal, slot, [{ id: p.id, to: '-20 dB' }]), p); });
+await step('bypass, move, presets', async () => { await daw.bypassPlugin(vocal, slot, true); await daw.insertPlugin(vocal, 'ReaEQ'); await daw.movePlugin(vocal, slot, 1); console.log(await daw.presets(vocal, slot)); });
+await step('automation of fader', () => daw.writeAutomation(vocal, { what: 'gain' }, [{ sec: 0, value: 0 }, { sec: 3, value: -12 }], 'Fader'));
+await step('automation of pan', () => daw.writeAutomation(vocal, { what: 'pan' }, [{ sec: 0, value: 0 }, { sec: 3, value: 50 }], 'Pan'));
+await step('automation of master', () => daw.writeAutomation('master', { what: 'gain' }, [{ sec: 0, value: 0 }, { sec: 3, value: -3 }], 'Master'));
+await step('clear automation', () => daw.clearAutomation(vocal, { what: 'gain' }));
+await step('save a state', async () => { await h.add(daw, { tool: 'y' }); byHand(0.25); await sleep(1500); await h.name(daw, 'Mine'); assert.deepEqual(h.points.map((p) => p.saved ?? p.kind), ['raw', 'step', 'step', 'Mine']); });
+const mine = await step('measure it', () => loud([bass]));
+await step('back to raw', async () => { await h.go(daw, 0); (await loud()).forEach((v, i) => near(v, before[i])); assert.equal((await daw.overview()).channels.length, 3); });
+await step('forward to the saved state', async () => { await h.go(daw, h.points.length - 1); assert.equal(h.points[h.pos].saved, 'Mine'); assert.equal((await daw.overview()).channels.length, 4); near((await loud([bass]))[0], mine[0]); near(mine[0], before[0] - 12); });
+await step('selection stays as it was', () => assert.equal(readFileSync('/tmp/selected.txt', 'utf8'), '1 Vocal'));
+const eq = (await daw.insertPlugin('master', 'ReaEQ')).slot;
+await daw.insertPlugin('master', 'JS: volume');
+await daw.setParams('master', eq, [{ id: '0', normalized: 0.8 }, { id: '1', normalized: 0.7 }]);
+await daw.bypassPlugin('master', eq, true);
+await daw.setMix([{ id: vocal, gain_db: -4, pan: 30, width: 50 }], 'Levels');
+const all = async (c) => Promise.all(c.inserts.map(async (i) => [i.plugin, i.bypassed, ...(await daw.params(c.id, i.slot)).map((p) => `${p.name}=${p.value}`)]));
+const picture = async () => Object.fromEntries(await Promise.all((await daw.overview()).channels.map(async (c) => [c.name, { gain: c.gain_db, pan: c.pan, width: c.width, output: c.output, sends: c.sends.map((s) => [s.to, s.gain_db, s.pre_fader]), inserts: await all(c) }])));
+await step('a preset on the raw song', async () => {
+  const want = await picture(), preset = JSON.parse(JSON.stringify(await capture(daw, { mix: true, master: true })));
+  await daw.checkpoint();
+  await h.go(daw, 0);
+  assert.equal((await daw.overview()).channels.length, 3);
+  // One plug-in is there already, one is not installed here.
+  const old = await daw.insertPlugin('master', 'ReaEQ');
+  await daw.insertPlugin('master', 'ReaLimit');
+  preset.channels[0].inserts.push({ plugin: 'VST: Gone (Nobody)', name: 'VST: Gone (Nobody)', chunk: preset.channels.at(-1).inserts[0].chunk });
+  const map = match(preset.channels, (await daw.overview()).channels), problems = [];
+  assert.deepEqual(map, [bass, vocal, 'new', 'master']);
+  for (const part of ['mix', 'master']) await apply(daw, preset, { part, map, problems });
+  assert.deepEqual(problems, [{ channel: 'Bass', what: 'VST: Gone (Nobody)', error: 'not_installed' }]);
+  const got = await picture();
+  assert.deepEqual(got.MASTER.inserts.map((i) => i[0]), ['VST: ReaEQ (Cockos)', 'VST: ReaLimit (Cockos)', 'JS: Volume Adjustment']);
+  got.MASTER.inserts.splice(1, 1);
+  assert.deepEqual(got, want);
+  await loud();
+});
 rmSync(work, { recursive: true, force: true });
 console.log(readFileSync('/tmp/undo.txt', 'utf8'), h.points);
 console.log(process.exitCode ? 'REAPER has problems' : 'REAPER OK');

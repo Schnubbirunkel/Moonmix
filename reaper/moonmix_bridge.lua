@@ -180,6 +180,13 @@ local function select(tracks)
   for _, t in ipairs(tracks) do r.SetTrackSelected(t, true) end
 end
 
+-- Fader and pan envelopes add to the fader: this leaves one point that changes nothing.
+local function neutral(env, target)
+  r.DeleteEnvelopePointRange(env, -1, r.GetProjectLength(0) + 3600)
+  local v = target.what == 'gain' and r.ScaleToEnvelopeMode(r.GetEnvelopeScalingMode(env), 1) or 0
+  if r.CountEnvelopePoints(env) > 0 then r.SetEnvelopePoint(env, 0, 0, v, 0, 0, false, false)
+  else r.InsertEnvelopePoint(env, 0, v, 0, 0, false, false) end
+end
 local function envelope(t, target)
   if target.what == 'param' then
     local env = r.GetFXEnvelope(t, fxIndex(t, target.slot), tonumber(target.param), true)
@@ -190,7 +197,10 @@ local function envelope(t, target)
   if target.what == 'pan' then name, command = 'Pan', 40407 end
   local env = r.GetTrackEnvelopeByName(t, name)
   if env then return env end
-  -- REAPER makes the envelope when it is first shown.
+  -- REAPER makes the envelope when it is first shown. Depending on its preferences it also moves the
+  -- fader into the envelope: put the fader back, so that the level survives clearing the automation.
+  local control = target.what == 'pan' and 'D_PAN' or 'D_VOL'
+  local fader = r.GetMediaTrackInfo_Value(t, control)
   local selected = {}
   for i = 0, r.CountSelectedTracks2(0, true) - 1 do selected[#selected + 1] = r.GetSelectedTrack2(0, i, true) end
   select({ t })
@@ -199,14 +209,21 @@ local function envelope(t, target)
   if not env then r.Main_OnCommand(command, 0); env = r.GetTrackEnvelopeByName(t, name) end
   select(selected)
   if not env then error('REAPER did not create the envelope') end
+  r.SetMediaTrackInfo_Value(t, control, fader)
+  neutral(env, target)
   return env
+end
+-- What an envelope reads at a time, in its own scale.
+local function envelopeAt(env, sec)
+  local _, v = r.Envelope_Evaluate(env, sec, 48000, 1)
+  return v
 end
 
 ---------------------------------------------------------------- Commands
 local cmd = {}
 function cmd.status()
   local _, path = r.EnumProjects(-1)
-  return { session = (path or ''):match('([^/\\]+)%.[rR][pP][pP]$') or 'Untitled', id = RUN .. (path or ''), version = r.GetAppVersion(), protocol = 5 }
+  return { session = (path or ''):match('([^/\\]+)%.[rR][pP][pP]$') or 'Untitled', id = RUN .. (path or ''), version = r.GetAppVersion(), protocol = 6 }
 end
 function cmd.overview()
   local out = { channels = array(), markers = array(), tempo = r.Master_GetTempo(), length_s = r.GetProjectLength(0), name = cmd.status().session, daw = 'REAPER' }
@@ -422,21 +439,6 @@ function cmd.loadPlugin(a)
     return { slot = r.TrackFX_GetFXGUID(t, to or before) }
   end)
 end
-function cmd.envs(a)
-  local out = array()
-  local t = track(a.id)
-  for i = 0, r.CountTrackEnvelopes(t) - 1 do
-    local e = r.GetTrackEnvelope(t, i)
-    local _, name = r.GetEnvelopeName(e)
-    local mode, pts, vals = r.GetEnvelopeScalingMode(e), array(), array()
-    for p = 0, r.CountEnvelopePoints(e) - 1 do local _, tm, v, sh = r.GetEnvelopePoint(e, p) pts[#pts + 1] = tm .. '=' .. v .. '/' .. sh .. '=' .. r.ScaleFromEnvelopeMode(mode, v) end
-    for _, x in ipairs({ 0, 0.5, 1.5, 3, 5 }) do local _, v = r.Envelope_Evaluate(e, x, 48000, 1) vals[#vals + 1] = x .. ':' .. v end
-    local _, chunk = r.GetEnvelopeStateChunk(e, '', false)
-    out[#out + 1] = { name = name, mode = mode, pts = pts, vals = vals, chunk = chunk }
-  end
-  return { envs = out, auto = r.GetTrackAutomationMode(t), vol = r.GetMediaTrackInfo_Value(t, 'D_VOL'), scale1 = r.ScaleToEnvelopeMode(1, 1) }
-end
-function cmd.lua(a) assert(load(a.code))() return true end
 function cmd.presets(a)
   local t = track(a.id)
   local fx = fxIndex(t, a.slot)
@@ -451,25 +453,60 @@ function cmd.loadPreset(a)
     return true
   end)
 end
+local GUARD = 0.02
 function cmd.writeAutomation(a)
   return edit(a.label, function()
-    local t = track(a.id)
+    local t, what = track(a.id), a.target.what
+    local fader = what == 'gain' and db(r.GetMediaTrackInfo_Value(t, 'D_VOL')) or what == 'pan' and r.GetMediaTrackInfo_Value(t, 'D_PAN') * 100 or 0
+    if what == 'gain' and fader <= -150 then error('The fader is all the way down. Set its level first', 0) end
     local env = envelope(t, a.target)
-    local first, last = a.points[1].sec, a.points[#a.points].sec
-    r.DeleteEnvelopePointRange(env, first - 0.0001, last + 0.0001)
+    local _, before = r.GetEnvelopeStateChunk(env, '', false)
+    -- A bypassed envelope would do nothing.
+    r.SetEnvelopeStateChunk(env, (before:gsub('\nACT %d', '\nACT 1', 1)), false)
     local mode = r.GetEnvelopeScalingMode(env)
-    for _, p in ipairs(a.points) do
+    local first, last = a.points[1].sec, a.points[#a.points].sec
+    -- Outside the written span everything stays as it was, without a long ramp to the next point.
+    local left, right = envelopeAt(env, math.max(0, first - GUARD)), envelopeAt(env, last + GUARD)
+    r.DeleteEnvelopePointRange(env, first - GUARD - 0.0001, last + (#a.points > 1 and GUARD or 0) + 0.0001)
+    if first > GUARD then r.InsertEnvelopePoint(env, first - GUARD, left, 0, 0, false, true) end
+    -- The points hold the level the fader would show; the envelope adds to the fader.
+    local want = {}
+    for i, p in ipairs(a.points) do
       local v = p.value
-      if a.target.what == 'gain' then v = r.ScaleToEnvelopeMode(mode, amp(v))
-      elseif a.target.what == 'pan' then v = -v / 100 end -- Pan envelopes run from right to left.
-      r.InsertEnvelopePoint(env, p.sec, v, 0, 0, false, true)
+      if what == 'gain' then v = v <= -144 and 0 or amp(v - fader)
+      elseif what == 'pan' then v = (fader - v) / 100 end
+      want[i] = v
+      r.InsertEnvelopePoint(env, p.sec, what == 'gain' and r.ScaleToEnvelopeMode(mode, v) or v, 0, 0, false, true)
     end
+    if #a.points > 1 then r.InsertEnvelopePoint(env, last + GUARD, right, 0, 0, false, true) end
     r.Envelope_SortPoints(env)
+    -- Read it back the way REAPER plays it. If it differs, leave everything as it was.
+    for i, p in ipairs(a.points) do
+      local n = a.points[i + 1]
+      if not (n and n.sec - p.sec < 0.001) and not (i > 1 and p.sec - a.points[i - 1].sec < 0.001) then
+        local got, ok = envelopeAt(env, p.sec), nil
+        if what == 'gain' then
+          got = r.ScaleFromEnvelopeMode(mode, got)
+          ok = math.abs(math.max(db(got), -90) - math.max(db(want[i]), -90)) < 0.5
+        else ok = math.abs(got - want[i]) < 0.01 end
+        if not ok then
+          r.SetEnvelopeStateChunk(env, before, false)
+          if what == 'gain' then error(string.format('REAPER would play %.1f dB instead of %.1f dB at %.2f s, so nothing was written. Automation reaches only a few dB above the fader (now %.1f dB): raise the fader first', db(got) + fader, p.value, p.sec, fader), 0) end
+          error('REAPER did not take the values, so nothing was written', 0)
+        end
+      end
+    end
     return true
   end)
 end
 function cmd.clearAutomation(a)
-  return edit(a.label, function() r.DeleteEnvelopePointRange(envelope(track(a.id), a.target), -1, r.GetProjectLength(0) + 3600) return true end)
+  return edit(a.label, function()
+    local t, target = track(a.id), a.target
+    local env = envelope(t, target)
+    if target.what == 'param' then r.DeleteEnvelopePointRange(env, -1, r.GetProjectLength(0) + 3600)
+    else neutral(env, target) end
+    return true
+  end)
 end
 
 -- With "Set media items offline when application is not active", REAPER lets go of all audio files
