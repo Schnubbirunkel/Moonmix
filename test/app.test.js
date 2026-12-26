@@ -274,7 +274,8 @@ test('the sign-in button starts the program in a terminal', { skip: !process.env
   writeFileSync(bin, win ? `@echo ok> "${out}"\r\n@exit\r\n` : `#!/bin/sh\necho ok > "${out}"\n`);
   chmodSync(bin, 0o755);
   await openInTerminal(bin);
-  for (let i = 0; i < 100 && !existsSync(out); i++) await new Promise((r) => setTimeout(r, 200));
+  for (let i = 0; i < 600 && !existsSync(out); i++) // The first start of the Terminal can take a while.
+    await new Promise((r) => setTimeout(r, 200));
   assert.ok(existsSync(out));
 });
 
