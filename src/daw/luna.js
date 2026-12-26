@@ -43,7 +43,7 @@ export class LunaDaw {
       throw e;
     }
   }
-  async status() { const s = await this.session(); return { session: s.name.value }; }
+  async status() { const s = await this.session(); return { session: s.name.value, id: s.uid }; }
   async close() { await this.luna?.close().catch(() => {}); this.luna = undefined; }
 
   channels(s) {
@@ -309,6 +309,18 @@ export class LunaDaw {
     await this.luna.settled();
     await sleep(350); // LUNA records a control change shortly after the touch ends.
     return s.undoUid.value ?? ORIGIN;
+  }
+  /** Which of these states the undo history still holds, and which one is showing. */
+  async locate(tokens) {
+    const s = await this.session();
+    await this.luna.settled();
+    await sleep(350);
+    await s.undoHistory.load();
+    await s.undoHistory.membersReady();
+    const row = (uid) => s.undoHistory.byId(uid)?.rowid.value, now = s.undoUid.value ?? ORIGIN, here = row(now);
+    const alive = tokens.filter((t) => row(t) !== undefined);
+    if (tokens.includes(now)) return { alive, current: now };
+    return { alive, between: alive.some((t) => row(t) > here), below: alive.findLast((t) => row(t) <= here) };
   }
   async restore(token) { await (await this.session()).undoTo(token); }
 }

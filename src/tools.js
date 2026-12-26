@@ -62,29 +62,31 @@ const clean = (v) => (Array.isArray(v) ? v.map(clean) : v && typeof v === 'objec
 
 export class Toolbox {
   /** `getDaw`: the selected DAW. `settings`: { mode, allowInstruments }. `references`: attached songs. */
-  constructor({ getDaw, settings, references, onEvent = () => {}, outDir = join(homedir(), 'Music', 'Moonmix') }) {
-    Object.assign(this, { getDaw, settings, references, onEvent, outDir });
-    this.queue = Promise.resolve(); this.steps = []; this.busy = 0;
+  constructor({ getDaw, settings, references, history, onEvent = () => {}, outDir = join(homedir(), 'Music', 'Moonmix') }) {
+    Object.assign(this, { getDaw, settings, references, history, onEvent, outDir });
+    this.queue = Promise.resolve();
   }
   list() { return TOOLS.filter((t) => !t.writes || this.settings().mode !== 'advise'); }
-  reset() { this.steps = []; this.cached = undefined; this.lastMaster = undefined; }
+  reset() { this.cached = undefined; }
+  /** Nothing else may touch the DAW while `fn` runs. */
+  exclusive(fn) { const run = this.queue.then(fn); this.queue = run.catch(() => {}); return run; }
 
   /** One tool at a time: a render must not see half of another change. */
   call(name, args = {}, { signal } = {}) {
-    const run = this.queue.then(async () => {
+    return this.exclusive(async () => {
       if (signal?.aborted) throw new Error('Stopped by the user');
       const tool = this.list().find((t) => t.name === name);
       if (!tool) throw new Error(TOOLS.some((t) => t.name === name) ? 'The user has switched to advice only: describe the change instead' : `Unknown tool ${name}`);
       for (const k of tool.inputSchema.required) if (args?.[k] === undefined) throw new Error(`Missing "${k}"`);
-      this.busy++;
       this.onEvent({ type: 'tool', state: 'start', name, args });
       try {
         const daw = await this.getDaw();
-        const before = tool.writes && name !== 'undo' ? await daw.checkpoint() : undefined;
-        const result = await this[name](daw, args ?? {});
-        if (tool.writes) {
-          this.cached = undefined;
-          if (name !== 'undo') this.steps.push(before);
+        if (tool.writes) await this.history.begin(daw);
+        const where = tool.writes && name !== 'undo' ? await this.where(daw, args ?? {}) : undefined;
+        let result;
+        try { result = await this[name](daw, args ?? {}); } finally {
+          // Also after an error: part of the change may have happened.
+          if (where) { this.cached = undefined; await this.history.add(daw, { tool: name, ...where, ...this.round?.() }); }
         }
         this.onEvent({ type: 'tool', state: 'done', name, args, writes: tool.writes });
         return clean(result ?? { ok: true });
@@ -92,10 +94,14 @@ export class Toolbox {
         this.cached = undefined;
         this.onEvent({ type: 'tool', state: 'error', name, args, error: e.message });
         throw e;
-      } finally { this.busy--; }
+      }
     });
-    this.queue = run.catch(() => {});
-    return run;
+  }
+  /** Which channels a change is about, and whether it is mastering. */
+  async where(daw, a) {
+    const { channels } = await this.session(daw), names = a.changes ? [a.changes].flat().map((c) => c?.channel) : [a.channel ?? a.name];
+    const hit = names.map((n) => channels.find((c) => c.id === n || c.name.toLowerCase() === String(n).trim().toLowerCase()) ?? (['master', 'main', 'master bus'].includes(String(n).toLowerCase()) ? { name: n, kind: 'master' } : { name: n }));
+    return { where: hit.map((c) => c.name).filter(Boolean).join(', ').slice(0, 120), master: hit.every((c) => c.kind === 'master') };
   }
 
   async session(daw, fresh = false) {
@@ -171,7 +177,6 @@ export class Toolbox {
     const failed = results.filter((r) => r.error);
     if (failed.length === results.length) throw new Error(`Nothing was rendered: ${failed[0]?.error}`);
     const m = chosen.findIndex((c) => c.kind === 'master');
-    if (m >= 0 && !results[m].error && (a.point ?? 'post_pan') === 'post_pan') this.lastMaster = results[m];
     this.onEvent({ type: 'measured', rows: chosen.map((c, i) => ({ name: c.name, kind: c.kind, ...results[i] })) });
     return {
       range_s: [range.startSec, range.stopSec], columns: COLUMNS, rows: chosen.map((c, i) => row(c.name, results[i])),
@@ -184,7 +189,6 @@ export class Toolbox {
     const ref = this.reference(a.reference), master = (await this.session(daw, true)).channels.find((c) => c.kind === 'master');
     const [mix] = await this.renderAndMeasure(daw, [master], await this.range(daw, a));
     if (mix.error || mix.silent) throw new Error(mix.error ?? 'The master is silent');
-    this.lastMaster = mix;
     this.onEvent({ type: 'measured', rows: [{ name: master.name, kind: 'master', ...mix }] });
     return { reference_name: ref.name, difference: compare(mix, ref), mix, reference: ref };
   }
@@ -277,9 +281,11 @@ export class Toolbox {
   }
   async clear_automation(daw, a) { const { c, target } = await this.target(daw, a); await daw.clearAutomation(c.id, target); }
   async undo(daw) {
-    if (!this.steps.length) throw new Error('Nothing to undo');
-    await daw.restore(this.steps.at(-1));
-    this.steps.pop();
+    const h = this.history;
+    // Only the AI's own last step, never the user's work.
+    if (h.points[h.pos]?.kind !== 'step' || (this.round && h.points[h.pos].round !== this.round().round)) throw new Error('Nothing of yours to undo in this round');
+    await h.go(daw, h.pos - 1);
+    this.cached = undefined;
   }
   async export_master(daw, a) {
     const master = (await this.session(daw, true)).channels.find((c) => c.kind === 'master'), range = await this.range(daw, {});

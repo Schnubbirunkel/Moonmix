@@ -17,6 +17,10 @@ You make the music, the AI mixes and masters it. Moonmix connects Claude, Gemini
 
 There are no commands for clips, notes, recordings or deleting tracks.
 
+## Back and forth
+
+Moonmix remembers every step of the AI. **Raw**, **Mix** and **Master** switch directly between the three versions, "Back" and "Forward" go step by step, and "Start" returns to the state before the AI. "All steps" lets you jump anywhere. Your own changes in the DAW appear as a step of their own. If you continue from an earlier state, the later steps are dropped, as with undo in the DAW.
+
 ## Download
 
 Both apps are on the [release page](https://github.com/Schnubbirunkel/Moonmix/releases/latest). Moonmix must run on the same computer as your DAW and needs LUNA 3.1.4 or newer, or REAPER 6.37 or newer.
@@ -40,7 +44,7 @@ Both apps are on the [release page](https://github.com/Schnubbirunkel/Moonmix/re
 ## Good to know
 
 - **Work on a copy of your session at first.** Moonmix is new, and the LUNA SDK is still beta.
-- "Before" and "After" switch the AI's last round through the DAW's undo history. In LUNA, "Before" also takes back changes you made yourself afterwards, and "After" may not bring them back. REAPER stops in that case.
+- The steps live in the DAW's undo history. REAPER forgets it when the project is closed, and Moonmix then starts afresh. Save important stages as sessions of their own.
 - Moonmix sends the AI measurements, track names, plug-in names and control values. Your audio stays on the computer.
 - The AI cannot hear. It judges by measurements; your ears decide.
 - Settings and an API key, if any, are stored unencrypted in your user folder.

@@ -52,7 +52,19 @@ textarea { width: 100%; resize: vertical; min-height: 58px; max-height: 40dvh; b
 input[type=checkbox] { accent-color: var(--moon); width: 16px; height: 16px; flex: none; }
 #session { background: var(--deep); border-left: 1px solid var(--line); padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; align-items: stretch; }
 #session-info { color: var(--dim); font-size: .9rem; }
-#flip button { flex: 1; }
+#marks { display: flex; }
+#marks button { flex: 1; }
+#history { display: flex; flex-direction: column; gap: 9px; }
+.walk { display: flex; align-items: center; gap: 6px; }
+.walk button { padding: 4px 9px; font-size: .9rem; }
+.walk span { flex: 1; text-align: center; color: var(--dim); font-size: .88rem; font-variant-numeric: tabular-nums; }
+summary { cursor: pointer; color: var(--dim); font-size: .92rem; }
+#steps { list-style: none; margin: 8px 0 0; padding: 0; max-height: 300px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
+#steps .round { padding: 9px 12px 3px; font-size: .85rem; color: var(--dim); overflow-wrap: anywhere; }
+#steps button { display: block; width: 100%; text-align: left; background: none; border: 0; border-left: 3px solid transparent; border-radius: 0; padding: 4px 12px; font-size: .9rem; overflow-wrap: anywhere; }
+#steps button:hover:not(:disabled) { background: var(--panel); }
+#steps .undone { color: var(--dim); }
+#steps .now { border-left-color: var(--moon); background: var(--panel); color: var(--text); opacity: 1; font-weight: 600; }
 .channel { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 9px 0; border-top: 1px solid var(--line); }
 .channel.master { border-top: 2px solid var(--moon); }
 .channel.off { opacity: .5; }

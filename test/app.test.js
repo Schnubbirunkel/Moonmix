@@ -8,6 +8,7 @@ import { App } from '../src/app.js';
 import { Store } from '../src/config.js';
 import { LunaDaw } from '../src/daw/luna.js';
 import { demoDaw } from '../src/demo.js';
+import { History } from '../src/history.js';
 import * as gemini from '../src/providers/gemini.js';
 import { textCalls, trim } from '../src/providers/openai.js';
 import { writeWav } from '../src/wav.js';
@@ -55,9 +56,9 @@ test('own server: mixes, keeps the thread, and before/after works', async () => 
   assert.equal(srv.seen[1].body.messages.at(-2).reasoning_content, 'hm');
   assert.equal(srv.seen[0].auth, 'Bearer k');
   assert.equal((await vocal()).gain_db, -2); assert.equal((await vocal()).inserts.length, 1);
-  assert.equal((await api('POST', 'undo')).status, 200);
+  assert.equal((await api('POST', 'goto', { index: 0 })).status, 200);
   assert.equal((await vocal()).gain_db, -8); assert.equal((await vocal()).inserts?.length ?? 0, 0);
-  assert.equal((await api('POST', 'redo')).status, 200);
+  assert.equal((await api('POST', 'goto', { index: 2 })).status, 200);
   assert.equal((await vocal()).gain_db, -2); assert.equal((await vocal()).inserts.length, 1);
   await chat('go on');
   assert.ok(srv.seen.at(-1).body.messages.some((m) => m.content === 'Fertig.'));
@@ -93,7 +94,7 @@ test('reference song: measured, offered to the AI and compared', async () => {
   assert.equal(r.data.references[0].name, 'Lieblingssong ü');
   const c = await app.toolbox.call('compare_to_reference', {});
   assert.ok(c.difference.band_balance_db.bass > 0 && Number.isFinite(c.difference.loudness_lu));
-  assert.match(app.withReferences('hi'), /Lieblingssong/);
+  assert.match(app.withNotes('hi'), /Lieblingssong/);
   assert.equal((await api('POST', 'reference', Buffer.from('junk'))).status, 400);
   await app.close();
 });
@@ -122,7 +123,8 @@ test('other websites and wrong tokens stay out', async () => {
 });
 
 test('Gemini: agy is called correctly, its settings keep what was there', async () => {
-  const home = temp(), p = gemini.paths(home), bin = join(home, 'agy'), out = join(home, 'seen.json');
+  const home = temp(), p = gemini.paths(home), out = join(home, 'seen.json');
+  let bin = join(home, 'agy');
   const { mkdirSync } = await import('node:fs');
   mkdirSync(join(home, '.gemini/config'), { recursive: true });
   writeFileSync(p.mcp, '{"mcpServers":{"other":{"command":"x"}}}');
@@ -137,19 +139,21 @@ test('Gemini: agy is called correctly, its settings keep what was there', async 
   assert.equal(readFileSync(p.mcp, 'utf8'), '{broken');
 
   const oldHome = process.env.HOME;
-  process.env.HOME = temp(); process.env.GEMINI_API_KEY = 'x';
+  const oldProfile = process.env.USERPROFILE;
+  process.env.HOME = process.env.USERPROFILE = temp(); process.env.GEMINI_API_KEY = 'x';
   try {
     gemini.setup('http://u', true);
-    writeFileSync(bin, `#!${process.execPath}
-let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{require('fs').writeFileSync(${JSON.stringify(out)},JSON.stringify({args:process.argv.slice(2),in:JSON.parse(s),key:process.env.GEMINI_API_KEY}));
+    const script = join(home, 'agy.cjs'), win = process.platform === 'win32';
+    writeFileSync(script, `let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{require('fs').writeFileSync(${JSON.stringify(out)},JSON.stringify({args:process.argv.slice(2),in:JSON.parse(s),key:process.env.GEMINI_API_KEY}));
 const o=x=>console.log(JSON.stringify(x));o({event:'init',conversation_id:'c1',init:{}});o({event:'step_update',step_update:{conversation_id:'c1',step_index:1,state:'ACTIVE',step_type:'agent',text_delta:'Hal'}});o({event:'step_update',step_update:{step_index:1,text_delta:'lo'}});o({event:'result',result:{conversation_id:'c1',status:'SUCCESS',response:'Hallo'}});});`);
-    chmodSync(bin, 0o755);
+    if (win) writeFileSync((bin += '.cmd'), `@"${process.execPath}" "${script}" %*\r\n`);
+    else { writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`); chmodSync(bin, 0o755); }
     let text = '';
     const r = await gemini.run({ text: 'mix', settings: { agyPath: bin }, dir: home, mcpUrl: 'http://u', resume: 'c0', onText: (x) => text += x });
     assert.equal(text, 'Hallo'); assert.equal(r.resume, 'c1');
     const seen = JSON.parse(readFileSync(out));
     assert.deepEqual(seen.args.slice(-2), ['--conversation', 'c0']); assert.equal(seen.in.message.content, 'mix'); assert.equal(seen.key, undefined);
-  } finally { process.env.HOME = oldHome; delete process.env.GEMINI_API_KEY; }
+  } finally { process.env.HOME = oldHome; if (oldProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = oldProfile; delete process.env.GEMINI_API_KEY; }
 });
 
 test("LUNA's own undo history: back to a checkpoint and forward again", async () => {
@@ -166,6 +170,53 @@ test("LUNA's own undo history: back to a checkpoint and forward again", async ()
   await daw.writeAutomation('t5', { what: 'param', slot, param: 'threshold' }, [{ sec: 0, value: 0.2 }, { sec: 4, value: 0.8 }]);
   assert.equal(await threshold(), now);
   await daw.writeAutomation(daw.luna.sessions.current().master.id, { what: 'pan' }, [{ sec: 0, value: 0 }, { sec: 4, value: 50 }]);
+  await daw.close();
+});
+
+test('history: raw, mix and master, step by step, new work after going back', async () => {
+  const srv = await fakeServer([
+    call('set_mix', { changes: [{ channel: 'Vocal', gain_db: -4 }] }), call('set_mix', { changes: [{ channel: 'Bass', gain_db: -5 }] }), call('insert_plugin', { channel: 'MASTER', plugin_id: 'uaudio_limiter' }), { role: 'assistant', content: 'ok' },
+    call('set_mix', { changes: [{ channel: 'Kick', gain_db: -9 }] }), call('undo', {}), call('undo', {}), { role: 'assistant', content: 'ok' },
+  ]);
+  const { app, api, chat, store } = await start({ provider: 'openai', openaiUrl: srv.url, openaiModel: 'm' });
+  const look = async () => { const { session, history } = (await api('GET', 'session')).data, c = (n) => session.channels.find((x) => x.name === n); return { v: c('Vocal').gain_db, b: c('Bass').gain_db, k: c('Kick').gain_db, m: c('Main Output').inserts?.length ?? 0, history }; };
+  const go = async (index) => { const r = await api('POST', 'goto', { index }); assert.equal(r.status, 200, r.data.error); };
+  await chat('Mix und Master');
+  let s = await look();
+  assert.deepEqual(s.history.marks, { raw: 0, mix: 2, master: 3 });
+  assert.deepEqual(s.history.points.map((p) => p.where), [undefined, 'Vocal', 'Bass', 'MASTER']);
+  assert.equal(JSON.stringify(s.history).includes('token'), false);
+  await go(0); s = await look(); assert.deepEqual([s.v, s.b, s.m, s.history.pos], [-8, 2, 0, 0]);
+  await go(1); s = await look(); assert.deepEqual([s.v, s.b, s.m], [-4, 2, 0]);
+  await go(3); s = await look(); assert.deepEqual([s.v, s.b, s.m], [-4, -5, 1]);
+  await go(2); s = await look(); assert.deepEqual([s.v, s.b, s.m], [-4, -5, 0]);
+  assert.equal((await api('POST', 'goto', { index: 9 })).data.error, 'no_state');
+  // A restarted app finds its way back.
+  const again = new App({ store, port: 0, daws: app.daws });
+  await again.recall(app.daws.luna);
+  assert.equal(again.history.view().points.length, 4); assert.equal(again.history.pos, 2);
+  await chat('Weiter');
+  assert.match(srv.seen[4].body.messages.at(-1).content, /earlier or later state/);
+  assert.match(srv.seen.at(-1).body.messages.at(-1).content, /Nothing of yours/, 'the AI may not undo earlier rounds');
+  s = await look(); assert.equal(s.k, 0); assert.equal(s.history.pos, 2); assert.equal(s.history.marks.master, null);
+  srv.close(); await app.close();
+});
+
+test('history follows edits made by hand in LUNA', async () => {
+  const daw = await demoDaw(), native = LunaDaw.prototype;
+  for (const k of ['checkpoint', 'restore', 'locate']) daw[k] = native[k].bind(daw);
+  const { slot } = await daw.insertPlugin('t5', 'uaudio_channel_comp'), set = (to) => daw.setParams('t5', slot, [{ id: 'threshold', to }]);
+  const now = async () => (await daw.params('t5', slot)).find((p) => p.name === 'Threshold').normalized.toFixed(1);
+  const h = new History();
+  await h.begin(daw); const raw = await now();
+  await set('-18 dB'); await h.add(daw, { tool: 'x' }); const one = await now();
+  h.release(); await set('-42 dB'); const hand = await now();
+  await h.go(daw, 0); assert.equal(await now(), raw);
+  assert.deepEqual(h.points.map((p) => p.kind), ['raw', 'step', 'hand']);
+  await h.go(daw, 2); assert.equal(await now(), hand);
+  await h.go(daw, 1); assert.equal(await now(), one);
+  h.release(); await set('-6 dB'); h.release(); await h.begin(daw);
+  assert.equal(h.points[h.pos].kind, 'hand'); await h.go(daw, 0); assert.equal(await now(), raw);
   await daw.close();
 });
 

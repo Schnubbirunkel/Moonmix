@@ -100,10 +100,13 @@ export async function demoDaw() {
   await daw.setMix([{ id: s.master.id, pan_left: -100, pan_right: 100 }], 'Demo');
   // The pretend engine keeps no undo history for grouped edits, so the demo brings its own.
   const saved = [], walk = (path, out = new Map()) => { out.set(path, engine.properties(path)); for (const c of engine.children(path)) walk(`${path}/${c}`, out); return out; };
-  daw.checkpoint = async () => { await engine.settled(); return saved.push([...walk('/sessions/demo/tracks'), ...walk('/sessions/demo/buses')]) - 1; };
+  daw.checkpoint = async () => { await engine.settled(); return (at = saved.push([...walk('/sessions/demo/tracks'), ...walk('/sessions/demo/buses')]) - 1); };
+  let at;
+  daw.locate = async (tokens) => ({ alive: tokens, current: tokens.includes(at) ? at : undefined });
   daw.restore = async (token) => {
     for (const [path, props] of saved[token]) if (engine.has(path)) for (const [k, v] of Object.entries(props)) if (engine.value(path, k) !== v && !Array.isArray(v)) engine.setValue(path, k, v);
     await engine.settled();
+    at = token;
   };
   daw.engine = engine;
   return daw;

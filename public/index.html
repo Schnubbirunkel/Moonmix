@@ -36,7 +36,11 @@
   </section>
   <section id="session">
     <div class="head"><h2 id="session-name"></h2><p id="session-info"></p></div>
-    <div id="flip" class="segment" hidden><button data-flip="undo" data-t="before"></button><button data-flip="redo" data-t="after"></button></div>
+    <div id="history" hidden>
+      <div class="segment" id="marks"><button data-mark="raw" data-t="raw"></button><button data-mark="mix" data-t="mix"></button><button data-mark="master" data-t="master"></button></div>
+      <div class="walk"><button data-go="first" data-t="to_start"></button><button data-go="back" data-t="back"></button><span id="where"></span><button data-go="next" data-t="next"></button><button data-go="last" data-t="to_end"></button></div>
+      <details><summary data-t="all_steps"></summary><ol id="steps"></ol></details>
+    </div>
     <div id="channels"></div>
     <button id="measure" data-t="measure"></button>
   </section>

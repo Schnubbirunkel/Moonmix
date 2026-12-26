@@ -6,6 +6,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { DEFAULTS } from './config.js';
 import { LunaDaw } from './daw/luna.js';
 import { ReaperDaw, defaultReaperDir, installBridge } from './daw/reaper.js';
+import { History } from './history.js';
 import { measureFiles } from './measure.js';
 import { serveMcp } from './mcp.js';
 import * as claude from './providers/claude.js';
@@ -25,7 +26,8 @@ export class App {
     this.clients = new Set();
     this.runDir = join(store.dir, 'run');
     mkdirSync(this.runDir, { recursive: true });
-    this.toolbox = new Toolbox({ getDaw: async () => this.daw(), settings: () => store.settings, references: () => store.references, onEvent: (e) => this.onTool(e), ...toolbox });
+    this.history = new History({ load: () => store.read('history.json', null), save: (h) => store.write('history.json', h) });
+    this.toolbox = new Toolbox({ history: this.history, getDaw: async () => this.daw(), settings: () => store.settings, references: () => store.references, onEvent: (e) => this.onTool(e), ...toolbox });
     this.newChat();
   }
   daw() {
@@ -33,7 +35,7 @@ export class App {
     return (this.daws[id] ??= id === 'reaper' ? new ReaperDaw({ reaperDir: this.store.settings.reaperDir || defaultReaperDir() }) : new LunaDaw());
   }
   get mcpUrl() { return `http://127.0.0.1:${this.port}/mcp/${this.store.settings.token}`; }
-  newChat() { this.log = []; this.memory = {}; this.turn = undefined; this.toolbox.reset(); }
+  newChat() { this.log = []; this.memory = {}; this.toolbox.reset(); }
 
   send(event) {
     const line = `data: ${JSON.stringify(event)}\n\n`;
@@ -43,11 +45,10 @@ export class App {
   record(event) { this.log.push(event); this.send(event); }
   onTool(e) {
     if (e.type === 'tool') {
-      if (e.state === 'done' && e.writes && this.turn) this.turn.changed = true;
       const { args, ...rest } = e;
       const where = args?.channel ?? (Array.isArray(args?.channels) ? args.channels.join(', ') : Array.isArray(args?.changes) ? args.changes.map((c) => c.channel).join(', ') : args?.name);
       this.record({ ...rest, where: where && String(where).slice(0, 120) });
-      if (e.state === 'done' && e.writes) this.send({ type: 'session_changed' });
+      if (e.state !== 'start' && e.writes !== false) this.send({ type: 'session_changed', history: this.history.view() });
     } else this.send(e);
   }
   /** Streamed text. `fresh` starts a new paragraph block; it may come without text. */
@@ -65,13 +66,14 @@ export class App {
     const s = this.store.settings, abort = (this.running = new AbortController());
     this.record({ type: 'user', text });
     this.send({ type: 'running', running: true });
-    const turn = (this.turn = { changed: false });
+    const round = Math.max(0, ...this.history.points.map((p) => p.round ?? 0)) + 1, title = text.length > 90 ? `${text.slice(0, 88)} …` : text;
+    this.toolbox.round = () => ({ round, title });
     try {
       const daw = this.daw();
       await daw.status();
-      turn.daw = daw;
-      turn.before = await daw.checkpoint();
-      const common = { text: this.withReferences(text), settings: s, dir: this.runDir, mcpUrl: this.mcpUrl, toolbox: this.toolbox, signal: abort.signal, onText: (t, fresh) => this.text(t, fresh) };
+      this.history.release();
+      await this.toolbox.exclusive(() => this.history.begin(daw));
+      const common = { text: this.withNotes(text), settings: s, dir: this.runDir, mcpUrl: this.mcpUrl, toolbox: this.toolbox, signal: abort.signal, onText: (t, fresh) => this.text(t, fresh) };
       // Each AI keeps its own memory of this conversation.
       const mem = (this.memory[s.provider] ??= {});
       if (s.provider === 'openai') mem.history = (await openai.run({ ...common, history: mem.history })).history;
@@ -80,28 +82,36 @@ export class App {
       this.record(e.message === 'stopped' ? { type: 'stopped' } : { type: 'error', error: e.message });
     } finally {
       await this.toolbox.queue; // Let a tool that is still working finish.
-      if (turn.changed) {
-        try { turn.after = await turn.daw.checkpoint(); this.lastTurn = turn; turn.state = 'after'; } catch { /* the DAW is gone */ }
-      }
-      this.turn = undefined;
+      this.history.release();
+      this.toolbox.round = undefined;
       this.running = undefined;
-      this.send({ type: 'running', running: false, undo: this.undoState() });
+      this.send({ type: 'running', running: false, history: this.history.view() });
     }
   }
-  withReferences(text) {
-    const names = this.store.references.map((r) => r.name);
-    return names.length ? `${text}\n\n[Attached reference audio, already measured, see get_references: ${names.join('; ')}]` : text;
+  withNotes(text) {
+    const names = this.store.references.map((r) => r.name), notes = [];
+    if (names.length) notes.push(`[Attached reference audio, already measured, see get_references: ${names.join('; ')}]`);
+    if (this.moved) notes.push('[The user has moved the session to an earlier or later state since your last answer. What you changed may no longer be there: call get_session first.]');
+    this.moved = false;
+    return [text, ...notes].join('\n\n');
   }
-  undoState() { return this.lastTurn && this.lastTurn.daw === this.daw() ? this.lastTurn.state : null; }
-  /** Before/after of the AI's last round, through the DAW's own undo history. */
-  async flip(to) {
+  /** After a restart: is there a history for the session that is open now? */
+  async recall(daw) {
+    if (this.running || this.history.ready) return;
+    const { id, session } = await daw.status(), key = `${daw.id}:${id ?? session}`;
+    if (this.history.key === key) return;
+    if (this.store.read('history.json', null)?.key === key) return this.toolbox.exclusive(async () => { await this.history.begin(daw); this.history.release(); });
+    Object.assign(this.history, { key: undefined, points: [], pos: 0 });
+  }
+  /** Show any state between the raw session and the finished master. */
+  async goTo(index) {
     if (this.running) throw new Error('busy');
-    if (!this.undoState()) throw new Error('Nothing to undo');
-    await this.lastTurn.daw.restore(this.lastTurn[to]);
-    this.lastTurn.state = to;
-    this.toolbox.cached = undefined;
-    this.send({ type: 'undo', undo: to });
-    this.send({ type: 'session_changed' });
+    const daw = this.daw();
+    await this.toolbox.exclusive(async () => {
+      try { await this.history.go(daw, index); } finally { this.history.release(); this.toolbox.cached = undefined; }
+    });
+    this.moved = true;
+    this.send({ type: 'session_changed', history: this.history.view() });
   }
 
   async addReference(name, wav) {
@@ -120,9 +130,10 @@ export class App {
     return { ...s, hasOpenaiKey: Boolean(openaiKey) };
   }
   state() {
+    const daw = this.store.settings.daw;
     const s = this.store.settings;
     return {
-      settings: this.publicSettings(), references: this.store.references, log: this.log, running: Boolean(this.running), undo: this.undoState(), demo: this.demo,
+      settings: this.publicSettings(), references: this.store.references, log: this.log, running: Boolean(this.running), history: this.history.key?.startsWith(`${daw}:`) ? this.history.view() : null, demo: this.demo,
       reaperDir: defaultReaperDir(),
       providers: { claude: Boolean(claude.find(s)), agy: Boolean(gemini.find(s)), agySetUp: gemini.isSetUp(this.mcpUrl) },
     };
@@ -130,13 +141,12 @@ export class App {
 
   routes = {
     'GET state': () => this.state(),
-    'GET session': async () => ({ session: await this.toolbox.session(await this.connected(), true) }),
+    'GET session': async () => { const daw = await this.connected(); await this.recall(daw); return { session: await this.toolbox.session(daw, true), history: this.history.view() }; },
     'GET models': async () => ({ models: await openai.models(this.store.settings) }),
     'POST chat': (b) => { const text = String(b.text ?? '').trim(); if (!text) throw new Error('empty'); if (this.running) throw new Error('busy'); void this.chat(text); },
     'POST stop': () => { this.running?.abort(); },
     'POST new': () => { if (this.running) throw new Error('busy'); this.newChat(); return this.state(); },
-    'POST undo': () => this.flip('before'),
-    'POST redo': () => this.flip('after'),
+    'POST goto': (b) => this.goTo(b.index),
     'POST measure': async () => { await this.toolbox.call('measure', {}); },
     'POST settings': (b) => {
       if (this.running) throw new Error('busy');

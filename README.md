@@ -17,6 +17,10 @@ Du machst die Musik, die KI mischt und mastert. Moonmix verbindet Claude, Gemini
 
 Für Clips, Noten, Aufnahmen und das Löschen von Spuren gibt es keine Befehle.
 
+## Zurück und vor
+
+Moonmix merkt sich jeden Schritt der KI. **Roh**, **Mix** und **Master** schalten direkt zwischen den drei Fassungen um, „Zurück“ und „Vor“ gehen schrittweise, „Anfang“ setzt alles auf den Stand vor der KI. Unter „Alle Schritte“ springst du an jede Stelle. Eigene Änderungen in der DAW tauchen als eigener Schritt auf. Machst du von einem früheren Stand aus weiter, fallen die späteren Schritte weg, wie beim Undo in der DAW.
+
 ## Herunterladen
 
 Auf der [Release-Seite](https://github.com/Schnubbirunkel/Moonmix/releases/latest) gibt es beide Apps. Moonmix muss auf demselben Computer laufen wie deine DAW und braucht Luna ab 3.1.4 oder Reaper ab 6.37.
@@ -40,7 +44,7 @@ Auf der [Release-Seite](https://github.com/Schnubbirunkel/Moonmix/releases/lates
 ## Gut zu wissen
 
 - **Arbeite am Anfang mit einer Kopie deiner Session.** Moonmix ist neu, und das Luna-SDK ist noch Beta.
-- „Vorher“ und „Nachher“ schalten die letzte KI-Runde über den Undo-Verlauf der DAW um. In Luna nimmt „Vorher“ auch Änderungen zurück, die du danach selbst gemacht hast. „Nachher“ holt sie nicht unbedingt wieder. Reaper bricht in dem Fall ab.
+- Die Schritte liegen im Undo-Verlauf der DAW. Reaper vergisst ihn beim Schließen des Projekts, dann beginnt auch Moonmix neu. Speichere wichtige Zwischenstände deshalb als eigene Session.
 - Moonmix schickt der KI Messwerte, Spurnamen, Plugin-Namen und Reglerwerte. Dein Audio bleibt auf dem Computer.
 - Die KI hört nicht. Sie urteilt nach Messwerten, die letzte Entscheidung treffen deine Ohren.
 - Einstellungen und ein eventueller API-Schlüssel liegen unverschlüsselt in deinem Benutzerordner.

@@ -4,6 +4,7 @@ local r = reaper
 local DIR = debug.getinfo(1, 'S').source:sub(2):match('^(.*[/\\])')
 local REQ, RES, TMP, ALIVE = DIR .. 'request.json', DIR .. 'response.json', DIR .. 'response.tmp', DIR .. 'alive.txt'
 local PREFIX = 'Moonmix #'
+local RUN = tostring(os.time()) .. math.floor(r.time_precise() * 1000)
 
 ---------------------------------------------------------------- JSON
 local null = {}
@@ -199,7 +200,7 @@ end
 local cmd = {}
 function cmd.status()
   local _, path = r.EnumProjects(-1)
-  return { session = (path or ''):match('([^/\\]+)%.[rR][pP][pP]$') or 'Untitled', version = r.GetAppVersion() }
+  return { session = (path or ''):match('([^/\\]+)%.[rR][pP][pP]$') or 'Untitled', id = RUN .. (path or ''), version = r.GetAppVersion(), protocol = 2 }
 end
 function cmd.overview()
   local out = { channels = array(), markers = array(), tempo = r.Master_GetTempo(), length_s = r.GetProjectLength(0), name = cmd.status().session, daw = 'REAPER' }
@@ -433,17 +434,40 @@ function cmd.render(a)
   return { files = files, dirty = dirty }
 end
 
-function cmd.checkpoint() return serial(r.Undo_CanUndo2(0)) or 0 end
+-- States are known by the number in the name of the undo step that led to them.
+function cmd.checkpoint()
+  local n = serial(r.Undo_CanUndo2(0))
+  if n then return n end
+  counter = counter + 1
+  r.Undo_OnStateChangeEx2(0, PREFIX .. counter .. ' Start', -1, -1)
+  return counter
+end
+function cmd.locate()
+  local undo, redo = r.Undo_CanUndo2(0), r.Undo_CanRedo2(0)
+  return { top = serial(undo), empty = not undo or undo == '', redo = redo ~= nil and redo ~= '' }
+end
 function cmd.restore(a)
-  for _ = 1, 500 do
-    local undo, redo = r.Undo_CanUndo2(0), r.Undo_CanRedo2(0)
-    local u, d = serial(undo), serial(redo)
-    if u and u > a.token then r.Undo_DoUndo2(0)
-    elseif d and d <= a.token then r.Undo_DoRedo2(0)
-    elseif not u and undo and undo ~= '' and a.from and a.from > a.token and not (d and d > a.token) then
-      error('Something was changed by hand after the AI ("' .. undo .. '"). Undo that in REAPER first.', 0)
-    else return true end
+  local moved = 0
+  local function here() return serial(r.Undo_CanUndo2(0)) end
+  local function step(back)
+    local name = back and r.Undo_CanUndo2(0) or not back and r.Undo_CanRedo2(0)
+    if not name or name == '' then return false end
+    if back then r.Undo_DoUndo2(0) moved = moved - 1 else r.Undo_DoRedo2(0) moved = moved + 1 end
+    return true
   end
+  r.PreventUIRefresh(1)
+  -- Back to the nearest numbered step, then towards the wanted one.
+  local ok = true
+  while ok and not here() do ok = step(true) end
+  local back = not here() or here() > a.token
+  if not here() then ok = true back = false end
+  while ok and here() ~= a.token do ok = step(back) end
+  if not ok then
+    while moved < 0 do step(false) end
+    while moved > 0 do step(true) end
+  end
+  r.PreventUIRefresh(-1)
+  if not ok then error('no_state', 0) end
   return true
 end
 

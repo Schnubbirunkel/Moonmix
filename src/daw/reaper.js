@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const BRIDGE = new URL('../../reaper/moonmix_bridge.lua', import.meta.url);
+const PROTOCOL = 2; // As in moonmix_bridge.lua.
 const START = '-- Moonmix start', END = '-- Moonmix end';
 
 export function defaultReaperDir() {
@@ -58,7 +59,13 @@ export class ReaperDaw {
   }
 
   close() {}
-  status() { return this.call('status', {}, 5000); }
+  async status() {
+    const s = await this.call('status', {}, 5000);
+    if (s.protocol === PROTOCOL) return s;
+    // An older bridge is still running: put the new one in place for the next start.
+    writeFileSync(join(this.dir, 'moonmix_bridge.lua'), readFileSync(BRIDGE));
+    throw new Error('REAPER must be restarted once: the bridge was updated.');
+  }
   async overview() {
     const o = await this.call('overview'), r = (v, d = 1) => (typeof v === 'number' ? Math.round(v * 10 ** d) / 10 ** d : v);
     o.tempo = r(o.tempo); o.length_s = r(o.length_s, 2);
@@ -95,8 +102,16 @@ export class ReaperDaw {
     const found = new Map(readdirSync(dir).map((f) => [/^mm-(master|\d+)/.exec(f)?.[1].replace(/^0+(?=\d)/, ''), join(dir, f)]));
     return files.map((k) => found.get(String(k)) ?? join(dir, `missing-${k}.wav`));
   }
-  async checkpoint() { return (this.last = await this.call('checkpoint')); }
-  async restore(token) { const from = await this.call('checkpoint'); await this.call('restore', { token, from: Math.max(from, this.last ?? 0) }); }
+  checkpoint() { return this.call('checkpoint'); }
+  /** REAPER only tells what the next undo and redo step are, so `pos` is where we last left it. */
+  async locate(tokens, pos) {
+    const { top, empty, redo } = await this.call('locate');
+    if (empty && !redo) return { alive: [] };
+    const i = top === undefined ? -1 : tokens.indexOf(top);
+    if (i >= 0) return { current: top, alive: redo ? tokens : tokens.slice(0, i + 1) };
+    return redo ? { alive: tokens, between: true } : { alive: tokens.slice(0, pos + 1) };
+  }
+  restore(token) { return this.call('restore', { token }, 300_000); }
 }
 function position(slot) {
   if (slot === undefined || slot === null || slot === '') return undefined;

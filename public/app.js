@@ -1,7 +1,7 @@
 import { LANGUAGES } from './i18n.js';
 
 const $ = (s) => document.querySelector(s), token = $('meta[name=token]').content;
-let state, lang = 'de', session, measured = new Map(), loadingRef = 0, measuring = false;
+let state, lang = 'de', session, measured = new Map(), loadingRef = 0, measuring = false, moving = false;
 const t = (k) => LANGUAGES[lang][k] ?? LANGUAGES.en[k] ?? k;
 const problem = (m) => { const key = Object.keys(LANGUAGES[lang]).find((k) => k === m || (/^[A-Z]/.test(k) && m.startsWith(k))); return key ? t(key) : m; };
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
@@ -76,7 +76,10 @@ async function loadSession() {
   const box = $('#status'), label = box.querySelector('span');
   label.textContent = t('loading');
   try {
-    session = (await api('GET', 'session')).session;
+    const got = await api('GET', 'session');
+    session = got.session;
+    if (!state.running && !moving) state.history = got.history;
+    drawHistory();
     box.classList.add('ok');
     label.textContent = `${session.daw} ${t('connected')}`;
   } catch (e) { session = undefined; box.classList.remove('ok'); label.textContent = problem(e.message); }
@@ -108,18 +111,51 @@ function draw() {
     return chip;
   }), ...(loadingRef ? [el('span', '', t('analysing'))] : []));
   running();
-  undo();
 }
 function running() {
   $('#stop').hidden = !state.running;
-  for (const b of document.querySelectorAll('#send, #actions button, #daw button, #provider, #advise, #flip button, #measure, #open-settings')) b.disabled = state.running;
-  $('#measure').disabled ||= measuring;
+  for (const b of document.querySelectorAll('#send, #actions button, #daw button, #provider, #advise, #measure, #open-settings')) b.disabled = state.running;
+  $('#measure').disabled ||= measuring || moving;
+  $('#send').disabled ||= moving;
+  for (const b of $('#actions').children) if (b.localName === 'button') b.disabled ||= moving;
+  drawHistory();
   $('#measure').textContent = t(measuring ? 'measuring' : 'measure');
 }
-function undo() {
-  $('#flip').hidden = !state.undo;
-  $('[data-flip=undo]').classList.toggle('on', state.undo === 'before');
-  $('[data-flip=redo]').classList.toggle('on', state.undo === 'after');
+function drawHistory() {
+  const h = state.history, box = $('#history'), locked = state.running || moving;
+  box.hidden = !(h?.points.length > 1);
+  if (box.hidden) return;
+  const last = h.points.length - 1;
+  for (const b of $('#marks').children) {
+    const at = h.marks[b.dataset.mark];
+    b.disabled = locked || at === null;
+    b.classList.toggle('on', at === h.pos);
+    b.setAttribute('aria-pressed', at === h.pos);
+    b.title = t(at === null ? `no_${b.dataset.mark}` : `${b.dataset.mark}_help`);
+  }
+  for (const b of document.querySelectorAll('.walk button')) b.disabled = locked || (['first', 'back'].includes(b.dataset.go) ? h.pos === 0 : h.pos === last);
+  $('#where').textContent = moving ? t('moving') : `${h.pos} / ${last}`;
+  const items = [];
+  let round;
+  h.points.forEach((p, i) => {
+    if (p.kind === 'step' && p.round !== round) { round = p.round; if (p.title) items.push(el('li', 'round', p.title)); }
+    const b = el('button', i === h.pos ? 'now' : i > h.pos ? 'undone' : '', p.kind === 'raw' ? t('raw_point') : p.kind === 'hand' ? t('hand') : [t(`t_${p.tool}`), p.where].filter(Boolean).join(': '));
+    b.disabled = locked;
+    b.onclick = () => goTo(i);
+    if (i === h.pos) b.setAttribute('aria-current', 'true');
+    const li = el('li');
+    li.append(b);
+    items.push(li);
+  });
+  const steps = $('#steps'), top = steps.scrollTop;
+  steps.replaceChildren(...items);
+  steps.scrollTop = top;
+}
+async function goTo(index) {
+  if (moving || state.running || index === null) return;
+  moving = true; running();
+  try { await api('POST', 'goto', { index }); } catch (e) { fail(e); }
+  moving = false; running();
 }
 function redraw() {
   const log = $('#log');
@@ -129,7 +165,7 @@ function redraw() {
   if (!state.log.length) { const h = el('div', 'hello'); h.append(el('h2', '', t('hello_title')), el('p', '', t('hello'))); log.append(h); }
 }
 async function send(text) {
-  if (!text.trim() || state.running) return;
+  if (!text.trim() || state.running || moving) return;
   try { await api('POST', 'chat', { text }); if ($('#text').value === text) $('#text').value = ''; } catch (e) { fail(e); }
 }
 async function save(changes) { try { state = await api('POST', 'settings', changes); redraw(); } catch (e) { fail(e); redraw(); } }
@@ -162,8 +198,9 @@ $('#provider').onchange = (e) => save({ provider: e.target.value });
 $('#advise').onchange = (e) => save({ mode: e.target.checked ? 'advise' : 'edit' });
 $('#lang').onclick = () => save({ language: lang === 'de' ? 'en' : 'de' }).then(loadSession);
 $('#status').onclick = loadSession;
-for (const b of $('#daw').children) b.onclick = async () => { measured.clear(); await save({ daw: b.dataset.daw }); await loadSession(); };
-for (const b of $('#flip').children) b.onclick = () => api('POST', b.dataset.flip).catch(fail);
+for (const b of $('#daw').children) b.onclick = async () => { measured.clear(); session = undefined; await save({ daw: b.dataset.daw }); await loadSession(); };
+for (const b of $('#marks').children) b.onclick = () => goTo(state.history.marks[b.dataset.mark]);
+for (const b of document.querySelectorAll('.walk button')) b.onclick = () => { const { pos, points } = state.history; void goTo({ first: 0, back: pos - 1, next: pos + 1, last: points.length - 1 }[b.dataset.go]); };
 $('#measure').onclick = async () => { measuring = true; running(); try { await api('POST', 'measure'); } catch (e) { fail(e); } measuring = false; running(); };
 let drags = 0;
 const hasFiles = (e) => e.dataTransfer?.types.includes('Files');
@@ -219,7 +256,7 @@ let refresh;
 const events = new EventSource(`/api/events?token=${token}`);
 events.onmessage = ({ data }) => {
   const e = JSON.parse(data);
-  if (e.type === 'text') { state.log.push(e); onText(e); } else if (e.type === 'running') { state.running = e.running; if ('undo' in e) state.undo = e.undo; running(); undo(); } else if (e.type === 'undo') { state.undo = e.undo; undo(); } else if (e.type === 'measured') { for (const r of e.rows) measured.set(r.name, r); drawSession(); } else if (e.type === 'session_changed') { for (const m of measured.values()) m.stale = true; clearTimeout(refresh); refresh = setTimeout(loadSession, 1200); } else add(e);
+  if (e.type === 'text') { state.log.push(e); onText(e); } else if (e.type === 'running') { state.running = e.running; if (e.history) state.history = e.history; running(); } else if (e.type === 'measured') { for (const r of e.rows) measured.set(r.name, r); drawSession(); } else if (e.type === 'session_changed') { state.history = e.history; drawHistory(); for (const m of measured.values()) m.stale = true; clearTimeout(refresh); refresh = setTimeout(loadSession, 1200); } else add(e);
 };
 let lost = false;
 events.onerror = () => { lost = true; };
