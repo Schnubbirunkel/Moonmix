@@ -18,6 +18,9 @@ assert.equal(await app.evaluate(({ app: a }) => a.getName()), 'Moonmix');
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1280, 800));
 await page.waitForSelector('.status.ok');
 if (await page.evaluate(() => document.documentElement.lang) !== 'de') { await page.click('#lang'); await page.waitForSelector('html[lang=de]'); }
+// The window buttons lie on the page, so the header must leave room for them.
+const room = await page.evaluate(() => { const c = getComputedStyle(document.querySelector('header')); return [c.paddingLeft, c.paddingRight].map(parseFloat); });
+if (process.platform === 'darwin') { assert.ok(room[0] > 70, `room ${room}`); assert.ok(await page.evaluate(() => document.documentElement.classList.contains('mac'))); } else if (process.platform === 'win32') assert.ok(room[1] > 100, `room ${room}`);
 await page.setInputFiles('#file', fileURLToPath(new URL('Referenz.mp3', import.meta.url)));
 await page.waitForSelector('#refs button');
 await page.click('#open-settings');
