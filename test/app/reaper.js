@@ -30,12 +30,12 @@ local function look()
     local v = tonumber(hand:read('a')) hand:close() os.remove('/tmp/hand.txt')
     reaper.Undo_BeginBlock2(0) reaper.SetMediaTrackInfo_Value(reaper.GetTrack(0, 0), 'D_VOL', v) reaper.Undo_EndBlock2(0, 'Adjust track volume', -1)
   end
-  local s = io.open('/tmp/selected.txt', 'w')
+  local s = io.open('/tmp/selected.part', 'w')
   local t = reaper.GetSelectedTrack2(0, 0, true)
   local _, name = '', '' if t then _, name = reaper.GetTrackName(t) end
   local source = reaper.GetMediaItemTake_Source(reaper.GetActiveTake(reaper.GetTrackMediaItem(reaper.GetTrack(0, 0), 0)))
-  local o = io.open('/tmp/length.txt', 'w') o:write((reaper.GetMediaSourceLength(source))) o:close()
-  s:write(reaper.CountSelectedTracks2(0, true) .. ' ' .. name) s:close()
+  local o = io.open('/tmp/length.part', 'w') o:write((reaper.GetMediaSourceLength(source))) o:close() os.rename('/tmp/length.part', '/tmp/length.txt') -- Never half written for the reader.
+  s:write(reaper.CountSelectedTracks2(0, true) .. ' ' .. name) s:close() os.rename('/tmp/selected.part', '/tmp/selected.txt')
   reaper.defer(look)
 end
 reaper.SetOnlyTrackSelected(reaper.GetTrack(0, 1))
