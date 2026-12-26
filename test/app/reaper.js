@@ -129,14 +129,13 @@ await step('automation of a plug-in, and back', async () => {
   const js = (await daw.insertPlugin(vocal, 'JS: volume')).slot, target = { what: 'param', slot: js, param: '0' };
   await daw.setParams(vocal, js, [{ id: '0', to: '-6' }]);
   const at = async (startSec, stopSec) => { const to = join(work, `r${n++}`); mkdirSync(to); return (await measureFiles(await daw.render({ ids: [vocal], startSec, stopSec, dir: to }), { timeline: false }))[0].lufs_integrated; };
-  const was = await at(0, 6), p = (await daw.params(vocal, js))[0];
+  // The fader is automated already, so every part has a level of its own.
+  const parts = async () => [await at(0, 1.9), await at(2.1, 3.9), await at(4.1, 6)], was = await parts(), p = (await daw.params(vocal, js))[0];
   await daw.writeAutomation(vocal, target, [{ sec: 2, value: p.normalized * 0.9 }, { sec: 4, value: p.normalized * 0.9 }], 'Param');
-  console.log('param', p, await daw.call('params', { id: vocal, slot: js }).then((x) => x[0]), was, await at(0, 1.9), await at(2.1, 3.9), await at(4.1, 6));
-  near(await at(0, 1.9), was); near(await at(4.1, 6), was);
-  const part = await at(2.1, 3.9);
-  assert.ok(part < was - 1, `${part} is not below ${was}`);
+  const now = await parts();
+  near(now[0], was[0]); near(now[1], was[1] - 14.4); near(now[2], was[2]);
   await daw.clearAutomation(vocal, target);
-  near(await at(0, 6), was);
+  (await parts()).forEach((v, i) => near(v, was[i]));
   await daw.removePlugin(vocal, js);
 });
 await step('automation of master', () => daw.writeAutomation('master', { what: 'gain' }, [{ sec: 0, value: 0 }, { sec: 3, value: -3 }], 'Master'));
@@ -154,7 +153,7 @@ await daw.setMix([{ id: vocal, gain_db: -4, pan: 30, width: 50 }], 'Levels');
 const all = async (c) => Promise.all(c.inserts.map(async (i) => [i.plugin, i.bypassed, ...(await daw.params(c.id, i.slot)).map((p) => `${p.name}=${p.value}`)]));
 const picture = async () => Object.fromEntries(await Promise.all((await daw.overview()).channels.map(async (c) => [c.name, { gain: c.gain_db, pan: c.pan, width: c.width, output: c.output, sends: c.sends.map((s) => [s.to, s.gain_db, s.pre_fader]), inserts: await all(c) }])));
 await step('a preset on the raw song', async () => {
-  const want = await picture(), preset = JSON.parse(JSON.stringify(await capture(daw, { mix: true, master: true })));
+  const { Second, ...want } = await picture(), preset = JSON.parse(JSON.stringify(await capture(daw, { mix: true, master: true }))); // Nothing plays through the second bus, so it stays out.
   await daw.checkpoint();
   await h.go(daw, 0);
   assert.equal((await daw.overview()).channels.length, 3);
@@ -163,7 +162,7 @@ await step('a preset on the raw song', async () => {
   await daw.insertPlugin('master', 'ReaLimit');
   preset.channels[0].inserts.push({ plugin: 'VST: Gone (Nobody)', name: 'VST: Gone (Nobody)', chunk: preset.channels.at(-1).inserts[0].chunk });
   const map = match(preset.channels, (await daw.overview()).channels), problems = [];
-  assert.deepEqual(map, [bass, vocal, 'new', 'new', 'master']);
+  assert.deepEqual(map, [bass, vocal, 'new', '', 'master']);
   for (const part of ['mix', 'master']) await apply(daw, preset, { part, map, problems });
   assert.deepEqual(problems, [{ channel: 'Bass', what: 'VST: Gone (Nobody)', error: 'not_installed' }]);
   const got = await picture();
