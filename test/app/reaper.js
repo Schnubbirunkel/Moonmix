@@ -48,7 +48,8 @@ const windows = () => { try { return execFileSync('xdotool', ['search', '--onlyv
 const daw = new ReaperDaw({ reaperDir: config });
 for (let i = 0; i < 60 && !daw.alive(); i++) {
   await sleep(1000);
-  if (i % 5 === 4) { console.log(windows().join(' | ')); for (const w of windows()) if (!/Song/.test(w)) try { execFileSync('xdotool', ['windowfocus', '--sync', w.split(' ')[0], 'key', i % 10 === 4 ? 'Escape' : 'Return']); } catch { /* gone */ } }
+  if (i >= 20 && i % 5 === 4) { // Not earlier: a key would also break off the search for plug-ins.
+    console.log(windows().join(' | ')); for (const w of windows()) if (!/Song/.test(w)) try { execFileSync('xdotool', ['windowfocus', '--sync', w.split(' ')[0], 'key', i % 10 === 4 ? 'Escape' : 'Return']); } catch { /* gone */ } }
 }
 assert.ok(daw.alive(), `REAPER did not start the bridge. Windows: ${windows()}`);
 const step = async (name, fn) => { try { const v = await fn(); console.log(`ok ${name}`); return v; } catch (e) { console.log(`NOT OK ${name}: ${e.message}`); process.exitCode = 1; } };
@@ -78,7 +79,7 @@ await sleep(300);
 await step('levels', async () => { await daw.setMix([{ id: bass, gain_db: -6 }, { id: vocal, pan: -20 }], 'Levels'); await h.add(daw, { tool: 'x' }); near((await loud([bass]))[0], before[0] - 6); });
 const bus = await step('bus, output, send', async () => { const { id } = await daw.createBus('Bus', 'Bus'); await daw.routeOutput(bass, id); await daw.setSend(vocal, id, { gain_db: -10 }, 'Send'); await daw.overview(); return id; });
 await step('render through a bus', async () => near((await loud([bus]))[0] > -60 ? 0 : 1, 0));
-await step('list plug-ins', async () => { const found = (await daw.listPlugins({ search: 'reaeq' })); assert.ok(found.length); console.log(found); });
+await step('list plug-ins', async () => { const found = (await daw.listPlugins({ search: 'reaeq' })); assert.ok(found.length); console.log((await daw.listPlugins({ search: 'cockos' })).map((p) => p.name).join(', ')); });
 const slot = await step('load a plug-in', async () => (await daw.insertPlugin(vocal, 'ReaComp')).slot);
 await step('its controls', async () => { const p = (await daw.params(vocal, slot)).find((x) => /thresh/i.test(x.name)); console.log(await daw.setParams(vocal, slot, [{ id: p.id, to: '-20 dB' }]), p); });
 await step('bypass, move, presets', async () => { await daw.bypassPlugin(vocal, slot, true); await daw.insertPlugin(vocal, 'ReaEQ'); await daw.movePlugin(vocal, slot, 1); console.log(await daw.presets(vocal, slot)); });
