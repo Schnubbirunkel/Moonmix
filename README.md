@@ -35,9 +35,11 @@ Auf der [Release-Seite](https://github.com/Schnubbirunkel/Moonmix/releases/lates
 
 | KI | Was du brauchst | API-Schlüssel |
 |---|---|---|
-| Claude | [Claude Code](https://claude.com/claude-code), einmal mit `claude` angemeldet | nein, läuft über dein Abo |
-| Gemini | Googles [Antigravity CLI](https://antigravity.google), einmal mit `agy` angemeldet, dann in den Einstellungen eintragen | nein, läuft über dein Google-Konto |
+| Claude | [Claude Code](https://claude.com/claude-code), einmal angemeldet | nein, läuft über dein Abo |
+| Gemini | Googles [Antigravity CLI](https://antigravity.google), einmal angemeldet, dann in den Einstellungen eintragen | nein, läuft über dein Google-Konto |
 | Eigener Server | Adresse und Modell in den Einstellungen | nur wenn dein Server einen verlangt |
+
+Fehlt eins der Programme, zeigen die Einstellungen den Befehl zum Installieren. Dort gibt es auch den Knopf „Anmelden“.
 
 „Eigener Server“ ist alles mit OpenAI-Schnittstelle, zum Beispiel Ollama, LM Studio, vLLM oder OpenRouter. Das Modell muss Tool Calling beherrschen und sollte mindestens 32.000 Tokens Kontext haben. Bei Ollama musst du die Kontextlänge am Server selbst hochsetzen.
 

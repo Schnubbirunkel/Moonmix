@@ -35,9 +35,11 @@ Both apps are on the [release page](https://github.com/Schnubbirunkel/Moonmix/re
 
 | AI | What you need | API key |
 |---|---|---|
-| Claude | [Claude Code](https://claude.com/claude-code), signed in once with `claude` | no, uses your plan |
-| Gemini | Google's [Antigravity CLI](https://antigravity.google), signed in once with `agy`, then added in the settings | no, uses your Google account |
+| Claude | [Claude Code](https://claude.com/claude-code), signed in once | no, uses your plan |
+| Gemini | Google's [Antigravity CLI](https://antigravity.google), signed in once, then added in the settings | no, uses your Google account |
 | Own server | address and model in the settings | only if your server asks for one |
+
+If one of these programs is missing, the settings show the command to install it. The "Sign in" button is there too.
 
 "Own server" is anything with the OpenAI interface, such as Ollama, LM Studio, vLLM or OpenRouter. The model must support tool calling and should have at least 32,000 tokens of context. With Ollama, raise the context length on the server itself.
 

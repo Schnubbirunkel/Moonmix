@@ -9,6 +9,7 @@ import { Store } from '../src/config.js';
 import { LunaDaw } from '../src/daw/luna.js';
 import { demoDaw } from '../src/demo.js';
 import { History } from '../src/history.js';
+import { openInTerminal } from '../src/providers/cli.js';
 import * as gemini from '../src/providers/gemini.js';
 import { textCalls, trim } from '../src/providers/openai.js';
 import { writeWav } from '../src/wav.js';
@@ -218,6 +219,15 @@ test('history follows edits made by hand in LUNA', async () => {
   h.release(); await set('-6 dB'); h.release(); await h.begin(daw);
   assert.equal(h.points[h.pos].kind, 'hand'); await h.go(daw, 0); assert.equal(await now(), raw);
   await daw.close();
+});
+
+test('the sign-in button starts the program in a terminal', { skip: !process.env.CI || process.platform === 'linux' }, async () => {
+  const dir = temp(), out = join(dir, 'ran.txt'), win = process.platform === 'win32', bin = join(dir, win ? 'my claude.cmd' : 'my claude');
+  writeFileSync(bin, win ? `@echo ok> "${out}"\r\n@exit\r\n` : `#!/bin/sh\necho ok > "${out}"\n`);
+  chmodSync(bin, 0o755);
+  await openInTerminal(bin);
+  for (let i = 0; i < 100 && !existsSync(out); i++) await new Promise((r) => setTimeout(r, 200));
+  assert.ok(existsSync(out));
 });
 
 test('text tool calls and context trimming', () => {

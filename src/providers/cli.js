@@ -25,6 +25,13 @@ export function stop(child) {
   if (WIN) execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], () => {});
   else { child.kill('SIGTERM'); setTimeout(() => child.exitCode === null && child.kill('SIGKILL'), 3000).unref(); }
 }
+/** Open a terminal window with the program in it, for signing in. */
+export function openInTerminal(program) {
+  const [cmd, args, options] = process.platform === 'darwin' ? ['open', ['-a', 'Terminal', program]]
+    : WIN ? ['cmd.exe', ['/d', '/s', '/c', `"start "Moonmix" cmd.exe /k "${quote(program)}""`], { windowsVerbatimArguments: true }]
+    : ['x-terminal-emulator', ['-e', program]];
+  return new Promise((resolve, reject) => execFile(cmd, args, { cwd: H, ...options }, (e) => (e ? reject(new Error('terminal')) : resolve())));
+}
 /** Run a program that prints one JSON object per line. */
 export function runJsonLines({ program, args, env, cwd, input, signal, onLine }) {
   return new Promise((resolve, reject) => {

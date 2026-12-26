@@ -230,7 +230,18 @@ function drawCommands(box, missing) {
     row.append(el('code', '', text), copy);
     return row;
   };
-  box.replaceChildren(...(missing ? [el('p', '', t(win ? 'step_win' : 'step_mac')), line(INSTALL[tool][win ? 1 : 0]), el('p', '', t('step_login')), line(tool)] : []));
+  box.replaceChildren(...(missing ? [el('p', '', t(win ? 'step_win' : 'step_mac')), line(INSTALL[tool][win ? 1 : 0]), el('p', '', t('step_login'))] : []), login(tool));
+}
+function login(tool) {
+  const b = el('button', '', t('login'));
+  b.type = 'button';
+  b.onclick = async () => {
+    try { state = await api('GET', 'state'); drawSettings(); await api('POST', 'login', { tool }); say(t('login_open')); } catch (e) { say(problem(e.message)); }
+    function say(text) { const box = $(`.command[data-tool=${tool}]`); box.querySelector('.said')?.remove(); box.append(el('p', 'said', text)); }
+  };
+  const row = el('div');
+  row.append(b);
+  return row;
 }
 function drawSettings() {
   const p = state.providers;

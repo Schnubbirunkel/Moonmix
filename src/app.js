@@ -9,6 +9,7 @@ import { ReaperDaw, defaultReaperDir, installBridge } from './daw/reaper.js';
 import { History } from './history.js';
 import { measureFiles } from './measure.js';
 import { serveMcp } from './mcp.js';
+import { openInTerminal } from './providers/cli.js';
 import * as claude from './providers/claude.js';
 import * as gemini from './providers/gemini.js';
 import * as openai from './providers/openai.js';
@@ -160,6 +161,11 @@ export class App {
       return this.state();
     },
     'POST reaper': () => ({ dir: installBridge(this.store.settings.reaperDir || defaultReaperDir()) }),
+    'POST login': async (b) => {
+      const program = (b.tool === 'agy' ? gemini : claude).find(this.store.settings);
+      if (!program) throw new Error(b.tool === 'agy' ? 'agy_missing' : 'claude_missing');
+      await openInTerminal(program);
+    },
     'POST gemini': (b) => { gemini.setup(this.mcpUrl, b.on !== false); return this.state(); },
     'POST reference-remove': (b) => { this.store.setReferences(this.store.references.filter((r) => r.name !== b.name)); return this.state(); },
   };
