@@ -14,4 +14,4 @@ jobs:
           mkdir /tmp/reaper && curl -fsSL https://www.reaper.fm/files/7.x/reaper780_linux_x86_64.tar.xz | tar xJ -C /tmp/reaper --strip-components=1
           ls /tmp/reaper /tmp/reaper/REAPER | head -3
           strings /tmp/reaper/REAPER/reaper | grep -iE "offline|not active|inactive" | head -60
-      - run: xvfb-run -a bash -c 'openbox & node test/app/probe.js /tmp/reaper/REAPER'
+      - run: xvfb-run -a bash -c 'openbox & node test/app/reaper.js /tmp/reaper/REAPER'

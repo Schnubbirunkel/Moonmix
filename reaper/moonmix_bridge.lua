@@ -206,7 +206,7 @@ end
 local cmd = {}
 function cmd.status()
   local _, path = r.EnumProjects(-1)
-  return { session = (path or ''):match('([^/\\]+)%.[rR][pP][pP]$') or 'Untitled', id = RUN .. (path or ''), version = r.GetAppVersion(), protocol = 3 }
+  return { session = (path or ''):match('([^/\\]+)%.[rR][pP][pP]$') or 'Untitled', id = RUN .. (path or ''), version = r.GetAppVersion(), protocol = 4 }
 end
 function cmd.overview()
   local out = { channels = array(), markers = array(), tempo = r.Master_GetTempo(), length_s = r.GetProjectLength(0), name = cmd.status().session, daw = 'REAPER' }
@@ -399,6 +399,17 @@ function cmd.clearAutomation(a)
   return edit(a.label, function() r.DeleteEnvelopePointRange(envelope(track(a.id), a.target), -1, r.GetProjectLength(0) + 3600) return true end)
 end
 
+-- With "Set media items offline when application is not active", REAPER lets go of all audio files
+-- while the user is in Moonmix, and would render silence. It takes them back for the measurement.
+local function mediaOnline()
+  local _, option = r.get_config_var_string('offlineinact')
+  if (tonumber(option) or 0) == 0 then return end
+  for i = 0, r.CountMediaItems(0) - 1 do
+    local take = r.GetActiveTake(r.GetMediaItem(0, i))
+    local source = take and not r.TakeIsMIDI(take) and r.GetMediaItemTake_Source(take)
+    if source and r.GetMediaSourceLength(source) == 0 then return r.Main_OnCommand(40101, 0) end -- Set all media online
+  end
+end
 function cmd.render(a)
   if r.GetPlayState() ~= 0 then r.OnStopButton() end
   local numbers = { 'RENDER_SETTINGS', 'RENDER_BOUNDSFLAG', 'RENDER_CHANNELS', 'RENDER_SRATE', 'RENDER_STARTPOS', 'RENDER_ENDPOS', 'RENDER_TAILFLAG', 'RENDER_ADDTOPROJ', 'RENDER_DITHER', 'RENDER_NORMALIZE' }
@@ -416,6 +427,7 @@ function cmd.render(a)
     r.GetSetProjectInfo_String(0, 'RENDER_PATTERN', pattern, true)
     r.GetSetProjectInfo_String(0, 'RENDER_FORMAT', 'ZXZhdyAAAA==', true) -- 32-bit float WAV
     r.GetSetProjectInfo_String(0, 'RENDER_FORMAT2', '', true)
+
     r.Main_OnCommand(42230, 0) -- Render with the current settings, close the window by itself
   end
   local ok, err = pcall(function()
