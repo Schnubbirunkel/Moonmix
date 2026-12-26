@@ -9,7 +9,9 @@ import './fake-ai.js';
 
 const [program, out = 'screenshots'] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
-const app = await _electron.launch({ executablePath: program, args: ['--demo', '--lang=de', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${fileURLToPath(new URL('diktat.wav', import.meta.url))}`], timeout: 90_000 });
+const app = await _electron.launch({ executablePath: program, args: ['--demo', '--lang=de', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${fileURLToPath(new URL('diktat.wav', import.meta.url))}`,
+  // On the Mac the sound part of Chromium may not read files, so the stand-in microphone would stay silent.
+  ...(process.platform === 'darwin' ? ['--disable-features=AudioServiceSandbox'] : [])], timeout: 90_000 });
 const page = await app.firstWindow({ timeout: 90_000 }), problems = [];
 page.on('pageerror', (e) => problems.push(e.message));
 page.setDefaultTimeout(60_000);
