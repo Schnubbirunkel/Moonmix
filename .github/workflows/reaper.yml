@@ -4,7 +4,11 @@ permissions: { contents: read }
 jobs:
   reaper:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: { ini: ['x=1', 'volenvrange=0', 'volenvrange=1', 'volenvrange=2', 'volenvrange=3', 'volenvrange=4', 'volenvrange=5', 'volenvrange=6', 'volenvrange=7', 'envtrimadjmode=0', 'envtrimadjmode=1', 'envtrimadjmode=2', 'env_trim_vol=1', 'defenvs=0', 'defenvs=1023'] }
+    env: { INI: '${{ matrix.ini }}' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

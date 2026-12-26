@@ -11,10 +11,10 @@ import { measureFiles } from '../../src/measure.js';
 import { writeWav } from '../../src/wav.js';
 
 const dir = resolve(process.argv[2]), work = mkdtempSync(join(tmpdir(), 'mm-reaper-')), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const tone = (hz, amp) => { const x = Float32Array.from({ length: 48000 * 6 }, (_, i) => Math.sin(2 * Math.PI * hz * i / 48000) * amp); return [x, x]; };
-const track = (name, file) => `  <TRACK\n    NAME ${name}\n    <ITEM\n      POSITION 0\n      LENGTH 6\n      <SOURCE WAVE\n        FILE "${file}"\n      >\n    >\n  >\n`;
+const tone = (hz, amp) => { const x = Float32Array.from({ length: 48000 * 70 }, (_, i) => Math.sin(2 * Math.PI * hz * i / 48000) * amp); return [x, x]; };
+const track = (name, file) => `  <TRACK\n    NAME ${name}\n    <ITEM\n      POSITION 0\n      LENGTH 70\n      <SOURCE WAVE\n        FILE "${file}"\n      >\n    >\n  >\n`;
 for (const [n, hz, a] of [['a', 200, 0.3], ['b', 2000, 0.1]]) writeFileSync(join(work, `${n}.wav`), writeWav(tone(hz, a), 48000));
-writeFileSync(join(work, 'Song.rpp'), `<REAPER_PROJECT 0.1 "7.0" 1\n  SAMPLERATE 48000 0 0\n  TEMPO 120 4 4\n${track('Bass', join(work, 'a.wav'))}${track('Vocal', join(work, 'b.wav'))}>\n`);
+writeFileSync(join(work, 'Song.rpp'), `<REAPER_PROJECT 0.1 "7.0" 1\n  SAMPLERATE 48000 0 0\n  TEMPO 120 4 4\n${track('Bass', join(work, 'a.wav'))}${['Vocal', 'V2', 'V3'].map((v) => track(v, join(work, 'b.wav'))).join('')}>\n`);
 assert.ok(process.env.CI, 'This sets up REAPER in the home folder, so it runs only on the build servers.');
 const config = defaultReaperDir();
 mkdirSync(config, { recursive: true });
@@ -61,7 +61,7 @@ const offline = async () => { for (let i = 0; i < 60; i++) { if (Number(readFile
 await step('media go offline in the background', offline);
 await step('status', async () => console.log(await daw.status()));
 const first = await step('overview', () => daw.overview()), ids = first.channels.map((c) => c.id), [bass, vocal] = ids;
-assert.deepEqual(first.channels.map((c) => c.name), ['Bass', 'Vocal', 'MASTER']);
+assert.deepEqual(first.channels.map((c) => c.name), ['Bass', 'Vocal', 'V2', 'V3', 'MASTER']);
 let n = 0;
 const loud = async (which = ids) => {
   const to = join(work, `r${n++}`);
@@ -74,21 +74,21 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 0.3, `${a} is not ${b}`);
 const before = await step('measure all tracks', loud);
 await step('measure again', async () => (await loud()).forEach((v, i) => near(v, before[i])));
 const show = async (n) => { try { const e = await daw.call('envs', { id: vocal }); console.log('##', n, 'auto', e.auto, 'vol', e.vol, e.envs.map((x) => `${x.name} mode ${x.mode} ${x.pts.join(' ')} act ${/ACT.*/.exec(x.chunk)} vis ${/VIS.*/.exec(x.chunk)} type ${/VOLTYPE.*/.exec(x.chunk)}`), 'LOUD', await loud()); } catch (e) { console.log('##', n, e.message); } };
-const pts = [{ sec: 0.95, value: 0 }, { sec: 1, value: 2 }, { sec: 3, value: 2 }, { sec: 3.05, value: 0 }];
-const write = () => daw.writeAutomation(vocal, { what: 'gain' }, pts, 'Fader');
-for (const auto of [0, 1, 2, 3, 4, 5]) {
-  await daw.call('lua', { code: `reaper.SetTrackAutomationMode(reaper.GetTrack(0,1), ${auto})` });
-  await daw.setMix([{ id: vocal, gain_db: -6 }], 'x');
-  await write(); await show(`automation mode ${auto}`);
-  await daw.setMix([{ id: vocal, gain_db: -6 }], 'x'); await show('fader after');
-  await daw.call('lua', { code: `for _ = 1, 40 do local u = reaper.Undo_CanUndo2(0) if not u then break end reaper.Undo_DoUndo2(0) end` });
-  await show('undone');
-}
-for (const [name, act, vis] of [['hidden', 1, 0], ['inactive', 0, 1], ['inactive and hidden', 0, 0]]) {
-  await daw.call('lua', { code: `local t = reaper.GetTrack(0,1) reaper.SetOnlyTrackSelected(t) reaper.Main_OnCommand(40406,0) local e = reaper.GetTrackEnvelopeByName(t,'Volume') local _, c = reaper.GetEnvelopeStateChunk(e,'',false) c = c:gsub('ACT %d','ACT ${act}'):gsub('VIS %d','VIS ${vis}') reaper.SetEnvelopeStateChunk(e,c,false)` });
-  await show(`made ${name}`); await write(); await show(`written ${name}`);
-  await daw.call('lua', { code: `for _ = 1, 40 do local u = reaper.Undo_CanUndo2(0) if not u then break end reaper.Undo_DoUndo2(0) end` });
-}
+const three = [vocal, ids[2], ids[3]];
+const range = async (a, b) => { const to = join(work, `q${n++}`); mkdirSync(to); const f = await daw.render({ ids: three, startSec: a, stopSec: b, dir: to }); return (await measureFiles(f, { timeline: false })).map((m) => m.error ?? (m.silent ? 'SILENT' : m.lufs_integrated)); };
+const all = async (name) => { console.log('##', name, 'full', await range(0, 70), 'chorus', await range(28, 50), 'between', await range(52, 60)); };
+await daw.setMix(three.map((id, i) => ({ id, gain_db: -6 - i })), 'x');
+await all('before');
+const parts = [[28, 50], [55, 58], [60, 69]];
+for (const id of three) await daw.writeAutomation(id, { what: 'gain' }, parts.flatMap(([a, b]) => [{ sec: a - 0.5, value: 0 }, { sec: a, value: 1.5 }, { sec: b, value: 1.5 }, { sec: b + 0.5, value: 0 }]), 'Fader');
+await show('one write'); await all('one write');
+for (const id of three) await daw.clearAutomation(id, { what: 'gain' });
+await all('cleared');
+for (const id of three) for (const [a, b] of parts) await daw.writeAutomation(id, { what: 'gain' }, [{ sec: a, value: -6 }, { sec: b, value: -6 }], 'Fader');
+await show('three writes'); await all('three writes');
+for (const id of three) await daw.clearAutomation(id, { what: 'gain' });
+await daw.setMix(three.map((id, i) => ({ id, gain_db: -6 - i })), 'x');
+await all('restored');
 const h = { points: [] };
 rmSync(work, { recursive: true, force: true });
 console.log(readFileSync('/tmp/undo.txt', 'utf8'), h.points);
