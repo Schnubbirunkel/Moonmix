@@ -1,0 +1,209 @@
+import { createServer } from 'node:http';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { timingSafeEqual } from 'node:crypto';
+import { DEFAULTS } from './config.js';
+import { LunaDaw } from './daw/luna.js';
+import { ReaperDaw, defaultReaperDir, installBridge } from './daw/reaper.js';
+import { measureFiles } from './measure.js';
+import { serveMcp } from './mcp.js';
+import * as claude from './providers/claude.js';
+import * as gemini from './providers/gemini.js';
+import * as openai from './providers/openai.js';
+import { Toolbox } from './tools.js';
+
+const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
+const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+const EDITABLE = Object.keys(DEFAULTS);
+const PORT = 4760;
+
+export class App {
+  constructor({ store, daws, port = PORT, demo = false, toolbox = {} }) {
+    Object.assign(this, { store, port, demo });
+    this.daws = daws ?? {};
+    this.clients = new Set();
+    this.runDir = join(store.dir, 'run');
+    mkdirSync(this.runDir, { recursive: true });
+    this.toolbox = new Toolbox({ getDaw: async () => this.daw(), settings: () => store.settings, references: () => store.references, onEvent: (e) => this.onTool(e), ...toolbox });
+    this.newChat();
+  }
+  daw() {
+    const id = this.store.settings.daw;
+    return (this.daws[id] ??= id === 'reaper' ? new ReaperDaw({ reaperDir: this.store.settings.reaperDir || defaultReaperDir() }) : new LunaDaw());
+  }
+  get mcpUrl() { return `http://127.0.0.1:${this.port}/mcp/${this.store.settings.token}`; }
+  newChat() { this.log = []; this.memory = {}; this.turn = undefined; this.toolbox.reset(); }
+
+  send(event) {
+    const line = `data: ${JSON.stringify(event)}\n\n`;
+    for (const res of this.clients) res.write(line);
+  }
+  /** Events that belong to the conversation are kept, so a reloaded page shows it again. */
+  record(event) { this.log.push(event); this.send(event); }
+  onTool(e) {
+    if (e.type === 'tool') {
+      if (e.state === 'done' && e.writes && this.turn) this.turn.changed = true;
+      const { args, ...rest } = e;
+      const where = args?.channel ?? (Array.isArray(args?.channels) ? args.channels.join(', ') : Array.isArray(args?.changes) ? args.changes.map((c) => c.channel).join(', ') : args?.name);
+      this.record({ ...rest, where: where && String(where).slice(0, 120) });
+      if (e.state === 'done' && e.writes) this.send({ type: 'session_changed' });
+    } else this.send(e);
+  }
+  /** Streamed text. `fresh` starts a new paragraph block; it may come without text. */
+  text(chunk, fresh) {
+    this.freshText ||= fresh;
+    if (!chunk) return;
+    const last = this.log.at(-1), append = !this.freshText && last?.type === 'text';
+    if (append) last.text += chunk; else this.log.push({ type: 'text', text: chunk });
+    this.freshText = false;
+    this.send({ type: 'text', text: chunk, fresh: !append });
+  }
+
+  async chat(text) {
+    if (this.running) throw new Error('busy');
+    const s = this.store.settings, abort = (this.running = new AbortController());
+    this.record({ type: 'user', text });
+    this.send({ type: 'running', running: true });
+    const turn = (this.turn = { changed: false });
+    try {
+      const daw = this.daw();
+      await daw.status();
+      turn.daw = daw;
+      turn.before = await daw.checkpoint();
+      const common = { text: this.withReferences(text), settings: s, dir: this.runDir, mcpUrl: this.mcpUrl, toolbox: this.toolbox, signal: abort.signal, onText: (t, fresh) => this.text(t, fresh) };
+      // Each AI keeps its own memory of this conversation.
+      const mem = (this.memory[s.provider] ??= {});
+      if (s.provider === 'openai') mem.history = (await openai.run({ ...common, history: mem.history })).history;
+      else mem.resume = (await (s.provider === 'gemini' ? gemini : claude).run({ ...common, resume: mem.resume })).resume;
+    } catch (e) {
+      this.record(e.message === 'stopped' ? { type: 'stopped' } : { type: 'error', error: e.message });
+    } finally {
+      await this.toolbox.queue; // Let a tool that is still working finish.
+      if (turn.changed) {
+        try { turn.after = await turn.daw.checkpoint(); this.lastTurn = turn; turn.state = 'after'; } catch { /* the DAW is gone */ }
+      }
+      this.turn = undefined;
+      this.running = undefined;
+      this.send({ type: 'running', running: false, undo: this.undoState() });
+    }
+  }
+  withReferences(text) {
+    const names = this.store.references.map((r) => r.name);
+    return names.length ? `${text}\n\n[Attached reference audio, already measured, see get_references: ${names.join('; ')}]` : text;
+  }
+  undoState() { return this.lastTurn && this.lastTurn.daw === this.daw() ? this.lastTurn.state : null; }
+  /** Before/after of the AI's last round, through the DAW's own undo history. */
+  async flip(to) {
+    if (this.running) throw new Error('busy');
+    if (!this.undoState()) throw new Error('Nothing to undo');
+    await this.lastTurn.daw.restore(this.lastTurn[to]);
+    this.lastTurn.state = to;
+    this.toolbox.cached = undefined;
+    this.send({ type: 'undo', undo: to });
+    this.send({ type: 'session_changed' });
+  }
+
+  async addReference(name, wav) {
+    const file = join(this.runDir, `ref-${Date.now()}.wav`);
+    writeFileSync(file, wav);
+    try {
+      const [m] = await measureFiles([file], { timeline: false });
+      if (m.error || m.silent) throw new Error(m.error ?? 'The file is silent');
+      const clean = name.replace(/[\p{C}[\]]/gu, '').slice(0, 120) || 'Audio';
+      this.store.setReferences([...this.store.references.filter((r) => r.name !== clean), { name: clean, ...m }]);
+    } finally { rmSync(file, { force: true }); }
+  }
+
+  publicSettings() {
+    const { token, openaiKey, ...s } = this.store.settings;
+    return { ...s, hasOpenaiKey: Boolean(openaiKey) };
+  }
+  state() {
+    const s = this.store.settings;
+    return {
+      settings: this.publicSettings(), references: this.store.references, log: this.log, running: Boolean(this.running), undo: this.undoState(), demo: this.demo,
+      reaperDir: defaultReaperDir(),
+      providers: { claude: Boolean(claude.find(s)), agy: Boolean(gemini.find(s)), agySetUp: gemini.isSetUp(this.mcpUrl) },
+    };
+  }
+
+  routes = {
+    'GET state': () => this.state(),
+    'GET session': async () => ({ session: await this.toolbox.session(await this.connected(), true) }),
+    'GET models': async () => ({ models: await openai.models(this.store.settings) }),
+    'POST chat': (b) => { const text = String(b.text ?? '').trim(); if (!text) throw new Error('empty'); if (this.running) throw new Error('busy'); void this.chat(text); },
+    'POST stop': () => { this.running?.abort(); },
+    'POST new': () => { if (this.running) throw new Error('busy'); this.newChat(); return this.state(); },
+    'POST undo': () => this.flip('before'),
+    'POST redo': () => this.flip('after'),
+    'POST measure': async () => { await this.toolbox.call('measure', {}); },
+    'POST settings': (b) => {
+      if (this.running) throw new Error('busy');
+      const changes = Object.fromEntries(Object.entries(b).filter(([k, v]) => EDITABLE.includes(k) && typeof v === typeof DEFAULTS[k]));
+      const old = { ...this.store.settings };
+      // A stored key goes only to the server it was entered for.
+      if (changes.openaiUrl !== undefined && changes.openaiUrl !== old.openaiUrl && changes.openaiKey === undefined) changes.openaiKey = '';
+      this.store.save(changes);
+      if (changes.reaperDir !== undefined && changes.reaperDir !== old.reaperDir && !this.demo) delete this.daws.reaper;
+      if (changes.daw && changes.daw !== old.daw) this.newChat();
+      return this.state();
+    },
+    'POST reaper': () => ({ dir: installBridge(this.store.settings.reaperDir || defaultReaperDir()) }),
+    'POST gemini': (b) => { gemini.setup(this.mcpUrl, b.on !== false); return this.state(); },
+    'POST reference-remove': (b) => { this.store.setReferences(this.store.references.filter((r) => r.name !== b.name)); return this.state(); },
+  };
+  async connected() { const d = this.daw(); await d.status(); return d; }
+
+  allowed(given) { const a = Buffer.from(String(given ?? '')), b = Buffer.from(this.store.settings.token); return a.length === b.length && timingSafeEqual(a, b); }
+  async handle(req, res) {
+    const json = (code, data) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(data));
+    // Only this computer, under its own name: keeps other websites and DNS tricks out.
+    if (![`127.0.0.1:${this.port}`, `localhost:${this.port}`].includes(req.headers.host)) return res.writeHead(403).end();
+    if (req.headers.origin && ![`http://127.0.0.1:${this.port}`, `http://localhost:${this.port}`].includes(req.headers.origin)) return res.writeHead(403).end();
+    const url = new URL(req.url, 'http://localhost'), path = url.pathname;
+    if (path.startsWith('/mcp/')) {
+      if (!this.allowed(path.slice(5))) return res.writeHead(404).end();
+      return serveMcp(req, res, await body(req, 4e6), this.toolbox, { signal: this.running?.signal });
+    }
+    if (path.startsWith('/api/')) {
+      const name = path.slice(5);
+      if (!this.allowed(name === 'events' ? url.searchParams.get('token') : req.headers['x-moonmix'])) return json(403, { error: 'forbidden' });
+      if (name === 'events') {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }).write(': hello\n\n');
+        this.clients.add(res);
+        const beat = setInterval(() => res.write(': beat\n\n'), 20_000);
+        return req.on('close', () => { clearInterval(beat); this.clients.delete(res); });
+      }
+      try {
+        if (name === 'reference' && req.method === 'POST') {
+          await this.addReference(decodeURIComponent(req.headers['x-name'] ?? 'Audio'), await body(req, 1.5e9, true));
+          return json(200, this.state());
+        }
+        const route = this.routes[`${req.method} ${name}`];
+        if (!route) return json(404, { error: 'not found' });
+        return json(200, (await route(req.method === 'POST' ? JSON.parse((await body(req, 1e6)) || '{}') : {})) ?? { ok: true });
+      } catch (e) { return json(400, { error: e.message }); }
+    }
+    const file = path === '/' ? 'index.html' : path.slice(1);
+    if (!['index.html', 'app.js', 'i18n.js', 'style.css', 'icon.svg'].includes(file)) return res.writeHead(404).end();
+    const security = { 'x-frame-options': 'DENY', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store', 'content-security-policy': "default-src 'self'; media-src blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" };
+    const content = readFileSync(join(PUBLIC, file));
+    if (file === 'index.html') return res.writeHead(200, { ...security, 'content-type': 'text/html; charset=utf-8' }).end(content.toString().replace('__TOKEN__', this.store.settings.token));
+    return res.writeHead(200, { ...security, 'content-type': `${TYPES[extname(file)]}; charset=utf-8` }).end(content);
+  }
+  listen() {
+    this.server = createServer((req, res) => this.handle(req, res).catch((e) => { if (!res.headersSent) res.writeHead(500); res.end(e.message); }));
+    this.server.requestTimeout = 0;
+    return new Promise((resolve, reject) => this.server.once('error', reject).listen(this.port, '127.0.0.1', () => { this.port = this.server.address().port; resolve(this); }));
+  }
+  async close() { this.running?.abort(); for (const c of this.clients) c.end(); this.server?.closeAllConnections(); this.server?.close(); await Promise.all(Object.values(this.daws).map((d) => d.close())); }
+}
+function body(req, limit, raw) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => { size += c.length; if (size > limit) { reject(new Error('The file is too large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => { const b = Buffer.concat(chunks); resolve(raw ? b : b.toString('utf8')); }).on('error', reject);
+  });
+}

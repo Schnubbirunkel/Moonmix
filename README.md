@@ -1,0 +1,53 @@
+# Moonmix
+
+*[English](README.en.md)*
+
+Du machst die Musik, die KI mischt und mastert. Moonmix verbindet Claude, Gemini oder ein Modell auf deinem eigenen Server mit deiner offenen Session in **Luna** oder **Reaper**.
+
+![Moonmix nach einer Mix-Runde](docs/moonmix.png)
+
+## Was die KI kann
+
+- Fader, Panorama, Mute, Solo, Sends, Busse und Routing setzen
+- jedes installierte Plugin laden und einstellen, die eingebauten genauso wie VSTs
+- Automation für Fader, Panorama und Plugin-Regler schreiben
+- Spuren und Master rendern und messen: LUFS, True Peak, Dynamik, neun Frequenzbänder, Stereobreite
+- deinen Song mit einem Referenzsong vergleichen (MP3, WAV, FLAC, M4A)
+- den Master als WAV nach `Musik/Moonmix` exportieren, wenn du darum bittest
+
+Für Clips, Noten, Aufnahmen und das Löschen von Spuren gibt es keine Befehle.
+
+## Herunterladen
+
+Auf der [Release-Seite](https://github.com/Schnubbirunkel/Moonmix/releases/latest) gibt es beide Apps. Moonmix muss auf demselben Computer laufen wie deine DAW und braucht Luna ab 3.1.4 oder Reaper ab 6.37.
+
+**Mac** (Apple Silicon und Intel): `Moonmix-…-Mac.dmg` öffnen und Moonmix in den Programme-Ordner ziehen. Die App ist nicht bei Apple registriert, deshalb blockiert macOS den ersten Start. Geh dann zu Systemeinstellungen > Datenschutz & Sicherheit und klick unten auf „Dennoch öffnen“.
+
+**Windows:** `Moonmix-…-Windows.exe` starten. Warnt Windows vor einer unbekannten App, klick auf „Weitere Informationen“ und „Trotzdem ausführen“.
+
+**Reaper** braucht einmalig die Brücke: Einstellungen > „Reaper-Brücke installieren“, dann Reaper neu starten. Luna braucht nichts weiter.
+
+## KI verbinden
+
+| KI | Was du brauchst | API-Schlüssel |
+|---|---|---|
+| Claude | [Claude Code](https://claude.com/claude-code), einmal mit `claude` angemeldet | nein, läuft über dein Abo |
+| Gemini | Googles [Antigravity CLI](https://antigravity.google), einmal mit `agy` angemeldet, dann in den Einstellungen eintragen | nein, läuft über dein Google-Konto |
+| Eigener Server | Adresse und Modell in den Einstellungen | nur wenn dein Server einen verlangt |
+
+„Eigener Server“ ist alles mit OpenAI-Schnittstelle, zum Beispiel Ollama, LM Studio, vLLM oder OpenRouter. Das Modell muss Tool Calling beherrschen und sollte mindestens 32.000 Tokens Kontext haben. Bei Ollama musst du die Kontextlänge am Server selbst hochsetzen.
+
+## Gut zu wissen
+
+- **Arbeite am Anfang mit einer Kopie deiner Session.** Moonmix ist neu, und das Luna-SDK ist noch Beta.
+- „Vorher“ und „Nachher“ schalten die letzte KI-Runde über den Undo-Verlauf der DAW um. In Luna nimmt „Vorher“ auch Änderungen zurück, die du danach selbst gemacht hast. „Nachher“ holt sie nicht unbedingt wieder. Reaper bricht in dem Fall ab.
+- Moonmix schickt der KI Messwerte, Spurnamen, Plugin-Namen und Reglerwerte. Dein Audio bleibt auf dem Computer.
+- Die KI hört nicht. Sie urteilt nach Messwerten, die letzte Entscheidung treffen deine Ohren.
+- Einstellungen und ein eventueller API-Schlüssel liegen unverschlüsselt in deinem Benutzerordner.
+- Reaper kann keine Preset-Namen auflisten und misst nur nach dem Fader.
+
+## Entwicklung
+
+Mit [Node.js](https://nodejs.org) ab Version 22: `npm install`, dann `npm run app` für die App, `npm test` für die Tests und `npm run dist` für die Installationsdateien. `npm run app -- --demo` startet einen Demo-Song ohne DAW. `npm start` öffnet Moonmix ohne App im Browser, auch unter Linux.
+
+MIT-Lizenz. `vendor/luna-sdk` ist Universal Audios LUNA Builder SDK (Apache 2.0). Moonmix ist kein Produkt von Universal Audio oder Cockos.

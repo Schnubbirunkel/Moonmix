@@ -1,0 +1,53 @@
+# Moonmix
+
+*[Deutsch](README.md)*
+
+You make the music, the AI mixes and masters it. Moonmix connects Claude, Gemini or a model on your own server to your open session in **LUNA** or **REAPER**.
+
+![Moonmix after a round of mixing](docs/moonmix-en.png)
+
+## What the AI can do
+
+- set faders, pans, mutes, solos, sends, buses and routing
+- load and adjust any installed plug-in, built-in ones and VSTs alike
+- write automation for faders, pans and plug-in controls
+- render and measure tracks and the master: LUFS, true peak, dynamics, nine frequency bands, stereo width
+- compare your song with a reference song (MP3, WAV, FLAC, M4A)
+- export the master as WAV to `Music/Moonmix` when you ask for it
+
+There are no commands for clips, notes, recordings or deleting tracks.
+
+## Download
+
+Both apps are on the [release page](https://github.com/Schnubbirunkel/Moonmix/releases/latest). Moonmix must run on the same computer as your DAW and needs LUNA 3.1.4 or newer, or REAPER 6.37 or newer.
+
+**Mac** (Apple silicon and Intel): open `Moonmix-…-Mac.dmg` and drag Moonmix into the Applications folder. The app is not registered with Apple, so macOS blocks the first start. Go to System Settings > Privacy & Security and click "Open Anyway" at the bottom.
+
+**Windows:** run `Moonmix-…-Windows.exe`. If Windows warns about an unknown app, click "More info" and "Run anyway".
+
+**REAPER** needs the bridge once: Settings > "Install Reaper bridge", then restart REAPER. LUNA needs nothing else.
+
+## Connect an AI
+
+| AI | What you need | API key |
+|---|---|---|
+| Claude | [Claude Code](https://claude.com/claude-code), signed in once with `claude` | no, uses your plan |
+| Gemini | Google's [Antigravity CLI](https://antigravity.google), signed in once with `agy`, then added in the settings | no, uses your Google account |
+| Own server | address and model in the settings | only if your server asks for one |
+
+"Own server" is anything with the OpenAI interface, such as Ollama, LM Studio, vLLM or OpenRouter. The model must support tool calling and should have at least 32,000 tokens of context. With Ollama, raise the context length on the server itself.
+
+## Good to know
+
+- **Work on a copy of your session at first.** Moonmix is new, and the LUNA SDK is still beta.
+- "Before" and "After" switch the AI's last round through the DAW's undo history. In LUNA, "Before" also takes back changes you made yourself afterwards, and "After" may not bring them back. REAPER stops in that case.
+- Moonmix sends the AI measurements, track names, plug-in names and control values. Your audio stays on the computer.
+- The AI cannot hear. It judges by measurements; your ears decide.
+- Settings and an API key, if any, are stored unencrypted in your user folder.
+- REAPER cannot list preset names and measures after the fader only.
+
+## Development
+
+With [Node.js](https://nodejs.org) 22 or newer: `npm install`, then `npm run app` for the app, `npm test` for the tests and `npm run dist` for the installers. `npm run app -- --demo` starts a demo song without a DAW. `npm start` opens Moonmix in the browser instead, on Linux too.
+
+MIT license. `vendor/luna-sdk` is Universal Audio's LUNA Builder SDK (Apache 2.0). Moonmix is not a product of Universal Audio or Cockos.

@@ -1,0 +1,226 @@
+import { LANGUAGES } from './i18n.js';
+
+const $ = (s) => document.querySelector(s), token = $('meta[name=token]').content;
+let state, lang = 'de', session, measured = new Map(), loadingRef = 0, measuring = false;
+const t = (k) => LANGUAGES[lang][k] ?? LANGUAGES.en[k] ?? k;
+const problem = (m) => { const key = Object.keys(LANGUAGES[lang]).find((k) => k === m || (/^[A-Z]/.test(k) && m.startsWith(k))); return key ? t(key) : m; };
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+async function api(method, name, data, headers = {}) {
+  const raw = data instanceof Blob;
+  const r = await fetch(`/api/${name}`, { method, headers: { 'x-moonmix': token, ...(raw ? {} : { 'content-type': 'application/json' }), ...headers }, body: method === 'GET' ? undefined : raw ? data : JSON.stringify(data ?? {}) });
+  const out = await r.json();
+  if (!r.ok) throw new Error(out.error);
+  return out;
+}
+const fail = (e) => { add({ type: 'error', error: e.message }); };
+
+/* ---------- Conversation ---------- */
+function markdown(box, text) {
+  box.replaceChildren();
+  const inline = (parent, s) => { for (const part of s.split(/(\*\*[^*]+\*\*|`[^`]+`)/)) { if (part.startsWith('**') && part.length > 4) parent.append(el('strong', '', part.slice(2, -2))); else if (part.startsWith('`') && part.length > 2) parent.append(el('code', '', part.slice(1, -1))); else parent.append(part); } return parent; };
+  let listBox, para;
+  for (const line of text.split('\n')) {
+    const item = /^\s*([-*•]|\d+[.)])\s+(.*)/.exec(line), head = /^#{1,6}\s+(.*)/.exec(line);
+    if (item) { const tag = /\d/.test(item[1]) ? 'ol' : 'ul'; if (listBox?.localName !== tag) box.append(listBox = el(tag)); listBox.append(inline(el('li'), item[2])); para = undefined; continue; }
+    listBox = undefined;
+    if (head) { box.append(inline(el('h3'), head[1])); para = undefined; } else if (!line.trim()) para = undefined;
+    else if (para) { para.append(el('br')); inline(para, line); } else box.append(para = inline(el('p'), line));
+  }
+}
+function add(e) {
+  const log = $('#log'), stick = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  log.querySelector('.hello')?.remove();
+  let box;
+  if (e.type === 'user') box = el('div', 'user', e.text);
+  else if (e.type === 'text') { box = el('div', 'text'); box.raw = e.text; markdown(box, e.text); } else if (e.type === 'error') box = el('div', 'error', problem(e.error));
+  else if (e.type === 'stopped') box = el('div', 'tool', t('stopped'));
+  else if (e.type === 'tool') {
+    const open = [...log.querySelectorAll('.tool.start')].findLast((x) => x.name === e.name);
+    box = open ?? el('div');
+    box.name = e.name;
+    box.className = `tool ${e.state}${e.writes ? ' writes' : ''}`;
+    box.replaceChildren(el('span', '', [t(`t_${e.name}`), e.where].filter(Boolean).join(': ') + (e.error ? `. ${problem(e.error)}` : '')));
+    if (open) return;
+  } else return;
+  log.append(box);
+  if (stick || e.type === 'user') log.scrollTop = log.scrollHeight;
+}
+function onText(e) {
+  const log = $('#log'), last = log.lastElementChild;
+  if (e.fresh || !last?.classList.contains('text')) return add(e);
+  const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  markdown(last, last.raw += e.text);
+  if (stick) log.scrollTop = log.scrollHeight;
+}
+
+/* ---------- Session panel ---------- */
+const num = (v, unit) => (v === null || v === undefined ? '–' : `${v.toLocaleString(lang, { maximumFractionDigits: 1 })} ${unit}`);
+function drawSession() {
+  $('#session-name').textContent = session?.name ?? t('no_session');
+  $('#session-info').textContent = session ? `${session.tempo} ${t('bpm')}, ${Math.floor(session.length_s / 60)}:${String(Math.round(session.length_s % 60)).padStart(2, '0')}` : '';
+  $('#channels').replaceChildren(...(session?.channels ?? []).map((c) => {
+    const m = measured.get(c.name), row = el('div', `channel ${c.kind}${c.mute ? ' off' : ''}`);
+    row.append(el('b', '', c.name), el('span', 'num', m && !m.silent && !m.error ? `${num(m.lufs_integrated, 'LUFS')}${m.stale ? ` (${t('stale')})` : ''}` : ''));
+    row.classList.toggle('stale', m?.stale === true);
+    row.append(el('small', '', [`${t('fader')} ${num(c.gain_db, 'dB')}`, ...(c.inserts ?? []).map((i) => i.plugin)].join(' · ')));
+    if (m?.band_balance_db) {
+      const bars = el('div', 'bands');
+      bars.title = Object.entries(m.band_balance_db).map(([k, v]) => `${k}: ${v} dB`).join('\n');
+      for (const v of Object.values(m.band_balance_db)) { const b = el('i'); b.style.height = `${Math.max(2, 100 + (v ?? -99) * 2)}%`; bars.append(b); }
+      row.append(bars);
+    }
+    return row;
+  }));
+}
+async function loadSession() {
+  const box = $('#status'), label = box.querySelector('span');
+  label.textContent = t('loading');
+  try {
+    session = (await api('GET', 'session')).session;
+    box.classList.add('ok');
+    label.textContent = `${session.daw} ${t('connected')}`;
+  } catch (e) { session = undefined; box.classList.remove('ok'); label.textContent = problem(e.message); }
+  drawSession();
+}
+
+/* ---------- Everything else ---------- */
+function draw() {
+  const s = state.settings;
+  lang = s.language || (navigator.language.startsWith('de') ? 'de' : 'en');
+  document.documentElement.lang = lang;
+  for (const e of document.querySelectorAll('[data-t]')) e.textContent = t(e.dataset.t);
+  $('#status').title = t('refresh');
+  $('#lang').textContent = lang === 'de' ? 'English' : 'Deutsch';
+  $('#text').placeholder = t('placeholder');
+  $('#provider').value = s.provider;
+  $('#advise').checked = s.mode === 'advise';
+  for (const b of $('#daw').children) { b.classList.toggle('on', b.dataset.daw === s.daw); b.setAttribute('aria-pressed', b.dataset.daw === s.daw); }
+  const actions = ['check', 'mix', 'master', ...(state.references.length ? ['ref'] : [])].map((k) => { const b = el('button', '', t(`a_${k}`)); b.type = 'button'; b.onclick = () => send(t(`p_${k}`)); return b; });
+  const fresh = el('button', 'quiet', t('new_chat'));
+  fresh.type = 'button';
+  fresh.onclick = async () => { try { state = await api('POST', 'new'); redraw(); } catch (e) { fail(e); } };
+  $('#actions').replaceChildren(...actions, el('span', 'space'), fresh);
+  $('#refs').replaceChildren(...state.references.map((r) => {
+    const chip = el('span', '', `${r.name}, ${num(r.lufs_integrated, 'LUFS')}`), x = el('button', '', '×');
+    x.setAttribute('aria-label', `${r.name}: ${t('cancel')}`);
+    x.onclick = async () => { state = await api('POST', 'reference-remove', { name: r.name }); draw(); };
+    chip.append(x);
+    return chip;
+  }), ...(loadingRef ? [el('span', '', t('analysing'))] : []));
+  running();
+  undo();
+}
+function running() {
+  $('#stop').hidden = !state.running;
+  for (const b of document.querySelectorAll('#send, #actions button, #daw button, #provider, #advise, #flip button, #measure, #open-settings')) b.disabled = state.running;
+  $('#measure').disabled ||= measuring;
+  $('#measure').textContent = t(measuring ? 'measuring' : 'measure');
+}
+function undo() {
+  $('#flip').hidden = !state.undo;
+  $('[data-flip=undo]').classList.toggle('on', state.undo === 'before');
+  $('[data-flip=redo]').classList.toggle('on', state.undo === 'after');
+}
+function redraw() {
+  const log = $('#log');
+  log.replaceChildren();
+  state.log.forEach(add);
+  draw();
+  if (!state.log.length) { const h = el('div', 'hello'); h.append(el('h2', '', t('hello_title')), el('p', '', t('hello'))); log.append(h); }
+}
+async function send(text) {
+  if (!text.trim() || state.running) return;
+  try { await api('POST', 'chat', { text }); if ($('#text').value === text) $('#text').value = ''; } catch (e) { fail(e); }
+}
+async function save(changes) { try { state = await api('POST', 'settings', changes); redraw(); } catch (e) { fail(e); redraw(); } }
+
+/** The browser decodes MP3, M4A, FLAC and the rest; the program gets plain 32-bit WAV. */
+async function toWav(file) {
+  let audio;
+  try { audio = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await file.arrayBuffer()); } catch { throw new Error('decode'); }
+  const n = audio.length, c = Math.min(2, audio.numberOfChannels), head = new DataView(new ArrayBuffer(44)), str = (o, s) => [...s].forEach((x, i) => head.setUint8(o + i, x.charCodeAt(0)));
+  str(0, 'RIFF'); head.setUint32(4, 36 + n * c * 4, true); str(8, 'WAVEfmt '); head.setUint32(16, 16, true); head.setUint16(20, 3, true); head.setUint16(22, c, true);
+  head.setUint32(24, 48000, true); head.setUint32(28, 48000 * c * 4, true); head.setUint16(32, c * 4, true); head.setUint16(34, 32, true); str(36, 'data'); head.setUint32(40, n * c * 4, true);
+  const data = new Float32Array(n * c);
+  for (let k = 0; k < c; k++) { const x = audio.getChannelData(k); for (let i = 0; i < n; i++) data[i * c + k] = x[i]; }
+  return new Blob([head, data]);
+}
+async function addFiles(files) {
+  for (const f of files) {
+    loadingRef++; draw();
+    try { state = await api('POST', 'reference', await toWav(f), { 'x-name': encodeURIComponent(f.name.replace(/\.[^.]+$/, '')) }); } catch (e) { fail(e); }
+    loadingRef--; draw();
+  }
+}
+
+$('#composer').onsubmit = (e) => { e.preventDefault(); void send($('#text').value); };
+$('#text').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send($('#text').value); } };
+$('#stop').onclick = () => api('POST', 'stop').catch(fail);
+$('#attach').onclick = () => $('#file').click();
+$('#file').onchange = async (e) => { const files = [...e.target.files]; e.target.value = ''; await addFiles(files); };
+$('#provider').onchange = (e) => save({ provider: e.target.value });
+$('#advise').onchange = (e) => save({ mode: e.target.checked ? 'advise' : 'edit' });
+$('#lang').onclick = () => save({ language: lang === 'de' ? 'en' : 'de' }).then(loadSession);
+$('#status').onclick = loadSession;
+for (const b of $('#daw').children) b.onclick = async () => { measured.clear(); await save({ daw: b.dataset.daw }); await loadSession(); };
+for (const b of $('#flip').children) b.onclick = () => api('POST', b.dataset.flip).catch(fail);
+$('#measure').onclick = async () => { measuring = true; running(); try { await api('POST', 'measure'); } catch (e) { fail(e); } measuring = false; running(); };
+let drags = 0;
+const hasFiles = (e) => e.dataTransfer?.types.includes('Files');
+addEventListener('dragenter', (e) => { if (hasFiles(e)) { drags++; $('#drop').hidden = false; } });
+addEventListener('dragleave', (e) => { if (hasFiles(e) && --drags <= 0) { drags = 0; $('#drop').hidden = true; } });
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', (e) => { e.preventDefault(); drags = 0; $('#drop').hidden = true; void addFiles([...e.dataTransfer.files]); });
+
+/* ---------- Settings ---------- */
+const dialog = $('#settings'), form = dialog.querySelector('form'), note = (id, text, good) => { const n = $(id); n.textContent = text; n.className = `note ${good ? 'good' : 'bad'}`; };
+const values = () => {
+  const f = form.elements, out = { reaperDir: f.reaperDir.value.trim(), claudeModel: f.claudeModel.value.trim(), agyModel: f.agyModel.value.trim(), openaiUrl: f.openaiUrl.value.trim(), openaiModel: f.openaiModel.value.trim(), openaiContext: Number(f.openaiContext.value) || 64, allowInstruments: f.allowInstruments.checked };
+  if (f.openaiKey.value) out.openaiKey = f.openaiKey.value.trim();
+  return out;
+};
+function drawSettings() {
+  const p = state.providers;
+  $('#claude-help').textContent = t(p.claude ? 'claude_ok' : 'claude_missing');
+  $('#gemini-help').textContent = t(!p.agy ? 'agy_missing' : p.agySetUp ? 'agy_ok' : 'agy_setup');
+  $('#setup-gemini').textContent = t(p.agySetUp ? 'agy_off' : 'agy_on');
+}
+$('#open-settings').onclick = async () => {
+  try { state = await api('GET', 'state'); } catch (e) { return fail(e); }
+  const f = form.elements, s = state.settings;
+  for (const k of ['reaperDir', 'claudeModel', 'agyModel', 'openaiUrl', 'openaiModel', 'openaiContext']) f[k].value = s[k];
+  f.reaperDir.placeholder = state.reaperDir;
+  f.openaiKey.value = ''; f.openaiKey.placeholder = s.hasOpenaiKey ? t('key_saved') : '';
+  f.allowInstruments.checked = s.allowInstruments;
+  $('#reaper-note').textContent = $('#models-note').textContent = '';
+  drawSettings();
+  dialog.returnValue = '';
+  dialog.showModal();
+};
+dialog.onclose = () => { if (dialog.returnValue === 'save') void save(values()).then(loadSession); };
+$('#setup-reaper').onclick = async () => { try { state = await api('POST', 'settings', { reaperDir: form.elements.reaperDir.value.trim() }); await api('POST', 'reaper'); note('#reaper-note', t('reaper_done'), true); } catch (e) { note('#reaper-note', problem(e.message)); } };
+$('#setup-gemini').onclick = async () => { try { state = await api('POST', 'gemini', { on: !state.providers.agySetUp }); drawSettings(); } catch (e) { $('#gemini-help').textContent = e.message; } };
+$('#load-models').onclick = async () => {
+  try {
+    const { openaiUrl, openaiKey } = values();
+    state = await api('POST', 'settings', { openaiUrl, ...(openaiKey ? { openaiKey } : {}) });
+    const { models } = await api('GET', 'models');
+    $('#models').replaceChildren(...models.map((m) => { const o = el('option'); o.value = m; return o; }));
+    if (!form.elements.openaiModel.value && models.length === 1) form.elements.openaiModel.value = models[0];
+    note('#models-note', `${models.length} ${t('models_found')}`, true);
+  } catch (e) { note('#models-note', problem(e.message)); }
+};
+
+/* ---------- Start ---------- */
+state = await api('GET', 'state');
+redraw();
+void loadSession();
+let refresh;
+const events = new EventSource(`/api/events?token=${token}`);
+events.onmessage = ({ data }) => {
+  const e = JSON.parse(data);
+  if (e.type === 'text') { state.log.push(e); onText(e); } else if (e.type === 'running') { state.running = e.running; if ('undo' in e) state.undo = e.undo; running(); undo(); } else if (e.type === 'undo') { state.undo = e.undo; undo(); } else if (e.type === 'measured') { for (const r of e.rows) measured.set(r.name, r); drawSession(); } else if (e.type === 'session_changed') { for (const m of measured.values()) m.stale = true; clearTimeout(refresh); refresh = setTimeout(loadSession, 1200); } else add(e);
+};
+let lost = false;
+events.onerror = () => { lost = true; };
+events.onopen = async () => { if (lost) { lost = false; state = await api('GET', 'state'); redraw(); void loadSession(); } };

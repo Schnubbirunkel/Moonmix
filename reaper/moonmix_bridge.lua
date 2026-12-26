@@ -1,0 +1,481 @@
+-- Moonmix bridge for REAPER 6.37 or newer. Reads request.json beside this script, answers in response.json.
+-- It opens no network connection and can neither delete tracks nor edit items or MIDI.
+local r = reaper
+local DIR = debug.getinfo(1, 'S').source:sub(2):match('^(.*[/\\])')
+local REQ, RES, TMP, ALIVE = DIR .. 'request.json', DIR .. 'response.json', DIR .. 'response.tmp', DIR .. 'alive.txt'
+local PREFIX = 'Moonmix #'
+
+---------------------------------------------------------------- JSON
+local null = {}
+local function decode(s)
+  local pos = 1
+  local value
+  local function ws() pos = s:find('%S', pos) or #s + 1 end
+  local function str()
+    local out = {}
+    pos = pos + 1
+    while true do
+      local a = s:find('["\\]', pos)
+      if not a then error('bad string') end
+      out[#out + 1] = s:sub(pos, a - 1)
+      if s:sub(a, a) == '"' then pos = a + 1 return table.concat(out) end
+      local e = s:sub(a + 1, a + 1)
+      if e == 'u' then
+        local cp = tonumber(s:sub(a + 2, a + 5), 16)
+        pos = a + 6
+        if cp >= 0xD800 and cp < 0xDC00 then
+          cp = 0x10000 + (cp - 0xD800) * 1024 + tonumber(s:sub(pos + 2, pos + 5), 16) - 0xDC00
+          pos = pos + 6
+        end
+        out[#out + 1] = utf8.char(cp)
+      else
+        out[#out + 1] = ({ n = '\n', t = '\t', r = '\r', b = '\b', f = '\f' })[e] or e
+        pos = a + 2
+      end
+    end
+  end
+  function value()
+    ws()
+    local c = s:sub(pos, pos)
+    if c == '"' then return str() end
+    if c == '{' or c == '[' then
+      local out, close = {}, c == '{' and '}' or ']'
+      pos = pos + 1; ws()
+      if s:sub(pos, pos) == close then pos = pos + 1 return out end
+      while true do
+        if close == '}' then ws(); local k = str(); ws(); pos = pos + 1; local v = value(); if v ~= null then out[k] = v end
+        else out[#out + 1] = value() end
+        ws()
+        local d = s:sub(pos, pos)
+        pos = pos + 1
+        if d == close then return out end
+      end
+    end
+    for word, v in pairs({ ['true'] = true, ['false'] = false, ['null'] = null }) do
+      if s:sub(pos, pos + #word - 1) == word then pos = pos + #word return v end
+    end
+    local n = s:match('^-?[%d.eE+-]+', pos)
+    pos = pos + #n
+    return tonumber(n)
+  end
+  return value()
+end
+local ARRAY = {}
+local function array(t) return setmetatable(t or {}, ARRAY) end
+local function encode(v)
+  local t = type(v)
+  if t == 'number' then
+    if v ~= v or v == math.huge or v == -math.huge then return 'null' end
+    return (string.format('%.15g', v):gsub(',', '.'))
+  elseif t == 'boolean' then return tostring(v)
+  elseif t == 'string' then
+    if not utf8.len(v) then v = v:gsub('[\128-\255]', '?') end
+    return '"' .. v:gsub('[%c"\\]', function(c) return string.format('\\u%04x', c:byte()) end) .. '"'
+  elseif t == 'table' then
+    local out = {}
+    if getmetatable(v) == ARRAY then
+      for i, x in ipairs(v) do out[i] = encode(x) end
+      return '[' .. table.concat(out, ',') .. ']'
+    end
+    for k, x in pairs(v) do out[#out + 1] = encode(tostring(k)) .. ':' .. encode(x) end
+    return '{' .. table.concat(out, ',') .. '}'
+  end
+  return 'null'
+end
+
+---------------------------------------------------------------- Helpers
+local function db(v) return v > 0.0000001 and 20 * math.log(v, 10) or -150 end
+local function amp(d) return d <= -150 and 0 or 10 ^ (d / 20) end
+local function track(id)
+  if id == 'master' then return r.GetMasterTrack(0) end
+  for i = 0, r.CountTracks(0) - 1 do
+    local t = r.GetTrack(0, i)
+    if r.GetTrackGUID(t) == id then return t end
+  end
+  error('No such track')
+end
+local function trackName(t) local _, n = r.GetTrackName(t) return n end
+local function fxIndex(t, slot)
+  for i = 0, r.TrackFX_GetCount(t) - 1 do if r.TrackFX_GetFXGUID(t, i) == slot then return i end end
+  error('No such plug-in on this track')
+end
+local function serial(name) return name and tonumber(name:match('^Moonmix #(%d+)')) or nil end
+local counter = 0
+-- Every change is one named, numbered undo step.
+local function edit(label, fn)
+  counter = counter + 1
+  r.Undo_BeginBlock2(0)
+  r.PreventUIRefresh(1)
+  local ok, res = pcall(fn)
+  r.PreventUIRefresh(-1)
+  r.Undo_EndBlock2(0, PREFIX .. counter .. ' ' .. (label or ''):gsub('^Moonmix: ', ''), -1)
+  r.TrackList_AdjustWindows(false)
+  r.UpdateArrange()
+  if not ok then error(res, 0) end
+  return res
+end
+
+local UNIT = { k = 1000, khz = 1000, hz = 1, ms = 1, s = 1000, sec = 1000 }
+local function parse(text)
+  local s = tostring(text):lower():gsub('−', '-'):gsub('^%s+', '')
+  if s:find('^%-%s*inf') or s:find('^%-∞') then return -1e6 end
+  if s:find('^%+?inf') then return 1e6 end
+  local side, n = s:match('^([lr])%s*(%d+%.?%d*)$')
+  if side then return (side == 'l' and -1 or 1) * tonumber(n) end
+  local num, unit = s:match('^([+-]?%s*%d*[.,]?%d+)%s*(%a*)')
+  if not num then return nil end
+  num = tonumber((num:gsub('%s', ''):gsub(',', '.'):gsub('^%+', '')))
+  if not num then return nil end
+  if unit ~= '' and #unit > 3 then return num end
+  return num * (UNIT[unit] or 1)
+end
+local function seek(target, probe)
+  local want = parse(target)
+  if not want then
+    local text, partial = tostring(target):lower():match('^%s*(.-)%s*$'), nil
+    for i = 0, 100 do
+      local shown = probe(i / 100):match('^%s*(.-)%s*$')
+      if shown:lower() == text then return i / 100, shown, true end
+      if not partial and shown:lower():find(text, 1, true) then partial = i / 100 end
+    end
+    if partial then return partial, probe(partial), true end
+    return nil
+  end
+  local best
+  local function at(n)
+    local p = { n = n, v = parse(probe(n)) }
+    if p.v and (not best or math.abs(p.v - want) < math.abs(best.v - want)) then best = p end
+    return p
+  end
+  local function close() return best and math.abs(best.v - want) <= math.max(0.05, math.abs(want) * 0.01) end
+  local function between(a, b) return a.v and b.v and (a.v - want) * (b.v - want) <= 0 end
+  local function bisect(a, b)
+    for _ = 1, 16 do
+      if close() then return end
+      local m = at((a.n + b.n) / 2)
+      if not m.v then return end
+      if between(a, m) then b = m else a = m end
+    end
+  end
+  local lo, hi = at(0), at(1)
+  if between(lo, hi) then bisect(lo, hi) end
+  if not close() then
+    local prev = lo
+    for i = 1, 32 do
+      if close() then break end
+      local p = at(i / 32)
+      if between(prev, p) then bisect(prev, p) end
+      prev = p
+    end
+  end
+  if not best then return nil end
+  return best.n, probe(best.n), close()
+end
+
+local function envelope(t, target)
+  if target.what == 'param' then
+    local env = r.GetFXEnvelope(t, fxIndex(t, target.slot), tonumber(target.param), true)
+    if not env then error('This parameter cannot be automated') end
+    return env
+  end
+  local name, command = 'Volume', 40406
+  if target.what == 'pan' then name, command = 'Pan', 40407 end
+  local env = r.GetTrackEnvelopeByName(t, name)
+  if env then return env end
+  -- REAPER makes the envelope when it is first shown.
+  local selected = {}
+  for i = 0, r.CountSelectedTracks2(0, true) - 1 do selected[#selected + 1] = r.GetSelectedTrack2(0, i, true) end
+  r.SetOnlyTrackSelected(t)
+  r.Main_OnCommand(command, 0)
+  env = r.GetTrackEnvelopeByName(t, name)
+  if not env then r.Main_OnCommand(command, 0); env = r.GetTrackEnvelopeByName(t, name) end
+  r.SetTrackSelected(t, false)
+  for _, x in ipairs(selected) do r.SetTrackSelected(x, true) end
+  if not env then error('REAPER did not create the envelope') end
+  return env
+end
+
+---------------------------------------------------------------- Commands
+local cmd = {}
+function cmd.status()
+  local _, path = r.EnumProjects(-1)
+  return { session = (path or ''):match('([^/\\]+)%.[rR][pP][pP]$') or 'Untitled', version = r.GetAppVersion() }
+end
+function cmd.overview()
+  local out = { channels = array(), markers = array(), tempo = r.Master_GetTempo(), length_s = r.GetProjectLength(0), name = cmd.status().session, daw = 'REAPER' }
+  local function add(t, id, folder)
+    local fx, sends = array(), array()
+    local instrument = r.TrackFX_GetInstrument(t)
+    for i = 0, r.TrackFX_GetCount(t) - 1 do
+      local _, name = r.TrackFX_GetFXName(t, i, '')
+      local _, preset = r.TrackFX_GetPreset(t, i, '')
+      fx[#fx + 1] = { slot = r.TrackFX_GetFXGUID(t, i), plugin = name, preset = preset ~= '' and preset or nil, bypassed = not r.TrackFX_GetEnabled(t, i), instrument = i == instrument }
+    end
+    if id ~= 'master' then
+      for i = 0, r.GetTrackNumSends(t, 0) - 1 do
+        local dest = r.GetTrackSendInfo_Value(t, 0, i, 'P_DESTTRACK')
+        sends[#sends + 1] = {
+          id = tostring(i), to = trackName(dest), to_id = r.GetTrackGUID(dest), gain_db = db(r.GetTrackSendInfo_Value(t, 0, i, 'D_VOL')),
+          pre_fader = r.GetTrackSendInfo_Value(t, 0, i, 'I_SENDMODE') ~= 0, mute = r.GetTrackSendInfo_Value(t, 0, i, 'B_MUTE') == 1,
+        }
+      end
+    end
+    local kind = id == 'master' and 'master' or r.GetMediaTrackInfo_Value(t, 'I_FOLDERDEPTH') == 1 and 'folder'
+      or r.CountTrackMediaItems(t) == 0 and r.GetTrackNumSends(t, -1) > 0 and 'bus' or instrument >= 0 and 'instrument' or 'audio'
+    out.channels[#out.channels + 1] = {
+      id = id, name = id == 'master' and 'MASTER' or trackName(t), kind = kind, stereo = true, folder = folder, gain_db = db(r.GetMediaTrackInfo_Value(t, 'D_VOL')),
+      pan = r.GetMediaTrackInfo_Value(t, 'D_PAN') * 100, width = r.GetMediaTrackInfo_Value(t, 'D_WIDTH') * 100,
+      mute = r.GetMediaTrackInfo_Value(t, 'B_MUTE') == 1, solo = r.GetMediaTrackInfo_Value(t, 'I_SOLO') > 0,
+      automation = ({ [0] = 'trim/read', 'read', 'touch', 'write', 'latch', 'latch preview' })[math.floor(r.GetTrackAutomationMode(t))],
+      output = id ~= 'master' and (r.GetMediaTrackInfo_Value(t, 'B_MAINSEND') == 1 and (folder and 'parent folder' or 'MASTER') or 'sends only') or nil, inserts = fx, sends = sends,
+    }
+  end
+  for i = 0, r.CountTracks(0) - 1 do
+    local t = r.GetTrack(0, i)
+    local parent = r.GetParentTrack(t)
+    add(t, r.GetTrackGUID(t), parent and r.GetTrackGUID(parent) or nil)
+  end
+  add(r.GetMasterTrack(0), 'master')
+  local i = 0
+  while true do
+    local ok, region, pos, _, name = r.EnumProjectMarkers(i)
+    if ok == 0 then break end
+    local _, measure = r.TimeMap2_timeToBeats(0, pos)
+    out.markers[#out.markers + 1] = { name = name, sec = pos, bar = math.floor(measure) + 1, region = region or nil }
+    i = i + 1
+  end
+  return out
+end
+function cmd.barToSec(a) return (r.TimeMap_GetMeasureInfo(0, a.bar - 1)) end
+function cmd.setMix(a)
+  return edit(a.label, function()
+    for _, c in ipairs(a.changes) do
+      local t = track(c.id)
+      local function set(key, v) r.SetMediaTrackInfo_Value(t, key, v) end
+      if c.gain_db then set('D_VOL', amp(c.gain_db)) end
+      if c.pan then set('D_PAN', c.pan / 100) end
+      if c.width then set('D_WIDTH', c.width / 100) end
+      if c.mute ~= nil then set('B_MUTE', c.mute and 1 or 0) end
+      if c.solo ~= nil then set('I_SOLO', c.solo and 2 or 0) end
+    end
+    return true
+  end)
+end
+function cmd.createBus(a)
+  return edit(a.label, function()
+    local n = r.CountTracks(0)
+    r.InsertTrackAtIndex(n, true)
+    local t = r.GetTrack(0, n)
+    r.GetSetMediaTrackInfo_String(t, 'P_NAME', a.name, true)
+    return { id = r.GetTrackGUID(t) }
+  end)
+end
+local function sendTo(t, dest)
+  for i = 0, r.GetTrackNumSends(t, 0) - 1 do if r.GetTrackSendInfo_Value(t, 0, i, 'P_DESTTRACK') == dest then return i end end
+end
+function cmd.routeOutput(a)
+  return edit('Output', function()
+    local t = track(a.id)
+    if a.bus == 'master' then r.SetMediaTrackInfo_Value(t, 'B_MAINSEND', 1) return true end
+    local dest = track(a.bus)
+    if dest == t then error('A track cannot feed itself') end
+    local i = sendTo(t, dest) or r.CreateTrackSend(t, dest)
+    r.SetTrackSendInfo_Value(t, 0, i, 'D_VOL', 1)
+    r.SetTrackSendInfo_Value(t, 0, i, 'I_SENDMODE', 0)
+    r.SetMediaTrackInfo_Value(t, 'B_MAINSEND', 0)
+    return true
+  end)
+end
+function cmd.setSend(a)
+  return edit(a.label, function()
+    local t, dest, o = track(a.id), track(a.bus), a.options
+    local i = sendTo(t, dest)
+    if o.remove then if i then r.RemoveTrackSend(t, 0, i) end return true end
+    if not i then i = r.CreateTrackSend(t, dest); r.SetTrackSendInfo_Value(t, 0, i, 'I_SENDMODE', 0) end
+    if o.gain_db then r.SetTrackSendInfo_Value(t, 0, i, 'D_VOL', amp(o.gain_db)) end
+    if o.pre_fader ~= nil then r.SetTrackSendInfo_Value(t, 0, i, 'I_SENDMODE', o.pre_fader and 3 or 0) end
+    if o.mute ~= nil then r.SetTrackSendInfo_Value(t, 0, i, 'B_MUTE', o.mute and 1 or 0) end
+    return true
+  end)
+end
+function cmd.listPlugins(a)
+  local out, i, words = array(), 0, {}
+  for w in (a.search or ''):lower():gmatch('%S+') do words[#words + 1] = w end
+  while true do
+    local ok, name, ident = r.EnumInstalledFX(i)
+    if not ok then break end
+    local kind, hit = name:match('^(%w+): '), true
+    for _, w in ipairs(words) do if not name:lower():find(w, 1, true) then hit = false end end
+    if hit and ((kind or ''):sub(-1) == 'i') == (a.instruments == true) then out[#out + 1] = { id = name, name = name } end
+    i = i + 1
+  end
+  return out
+end
+function cmd.insertPlugin(a)
+  return edit('Insert ' .. a.plugin, function()
+    local t = track(a.id)
+    local i = r.TrackFX_AddByName(t, a.plugin, false, a.position and -1000 - a.position or -1)
+    if i < 0 then error('REAPER could not load "' .. a.plugin .. '"') end
+    if a.preset and not r.TrackFX_SetPreset(t, i, a.preset) then r.TrackFX_Delete(t, i); error('No preset "' .. a.preset .. '"') end
+    return { slot = r.TrackFX_GetFXGUID(t, i) }
+  end)
+end
+function cmd.removePlugin(a) return edit('Remove plug-in', function() local t = track(a.id) return r.TrackFX_Delete(t, fxIndex(t, a.slot)) end) end
+function cmd.bypassPlugin(a) return edit('Bypass', function() local t = track(a.id) r.TrackFX_SetEnabled(t, fxIndex(t, a.slot), not a.bypassed) return true end) end
+function cmd.movePlugin(a) return edit('Move plug-in', function() local t = track(a.id) r.TrackFX_CopyToTrack(t, fxIndex(t, a.slot), t, a.position, true) return true end) end
+function cmd.params(a)
+  local t, out = track(a.id), array()
+  local fx = fxIndex(t, a.slot)
+  for p = 0, r.TrackFX_GetNumParams(t, fx) - 1 do
+    local _, name = r.TrackFX_GetParamName(t, fx, p, '')
+    if name ~= '' and not name:find('^MIDI CC') and not name:find('^%-?$') then
+      local _, shown = r.TrackFX_GetFormattedParamValue(t, fx, p, '')
+      out[#out + 1] = { id = tostring(p), name = name, value = shown, normalized = r.TrackFX_GetParamNormalized(t, fx, p) }
+    end
+  end
+  return out
+end
+function cmd.setParams(a)
+  return edit('Parameters', function()
+    local t, out = track(a.id), array()
+    local fx = fxIndex(t, a.slot)
+    for _, c in ipairs(a.changes) do
+      local p = tonumber(c.id)
+      local function shown() local _, s = r.TrackFX_GetFormattedParamValue(t, fx, p, '') return s end
+      local function probe(n) r.TrackFX_SetParamNormalized(t, fx, p, n) return shown() end
+      local _, name = r.TrackFX_GetParamName(t, fx, p, '')
+      local before, old, warning = shown(), r.TrackFX_GetParamNormalized(t, fx, p), nil
+      if c.normalized then probe(c.normalized)
+      else
+        local n, _, exact = seek(c.to, probe)
+        if not n then probe(old); warning = 'value not found, left unchanged'
+        elseif not exact then warning = 'closest value the plug-in allows' end
+      end
+      r.TrackFX_EndParamEdit(t, fx, p)
+      out[#out + 1] = { param = name, before = before, now = shown(), warning = warning }
+    end
+    return out
+  end)
+end
+function cmd.presets(a)
+  local t = track(a.id)
+  local fx = fxIndex(t, a.slot)
+  local _, count = r.TrackFX_GetPresetIndex(t, fx)
+  local _, name = r.TrackFX_GetPreset(t, fx, '')
+  return { current = name, count = count, note = 'REAPER cannot list preset names. Load one by its exact name if you know it.' }
+end
+function cmd.loadPreset(a)
+  return edit('Preset', function()
+    local t = track(a.id)
+    if not r.TrackFX_SetPreset(t, fxIndex(t, a.slot), a.name) then error('No preset "' .. a.name .. '"') end
+    return true
+  end)
+end
+function cmd.writeAutomation(a)
+  return edit(a.label, function()
+    local t = track(a.id)
+    local env = envelope(t, a.target)
+    local first, last = a.points[1].sec, a.points[#a.points].sec
+    r.DeleteEnvelopePointRange(env, first - 0.0001, last + 0.0001)
+    local mode = r.GetEnvelopeScalingMode(env)
+    for _, p in ipairs(a.points) do
+      local v = p.value
+      if a.target.what == 'gain' then v = r.ScaleToEnvelopeMode(mode, amp(v))
+      elseif a.target.what == 'pan' then v = -v / 100 end -- Pan envelopes run from right to left.
+      r.InsertEnvelopePoint(env, p.sec, v, 0, 0, false, true)
+    end
+    r.Envelope_SortPoints(env)
+    return true
+  end)
+end
+function cmd.clearAutomation(a)
+  return edit(a.label, function() r.DeleteEnvelopePointRange(envelope(track(a.id), a.target), -1, r.GetProjectLength(0) + 3600) return true end)
+end
+
+function cmd.render(a)
+  if r.GetPlayState() ~= 0 then r.OnStopButton() end
+  local numbers = { 'RENDER_SETTINGS', 'RENDER_BOUNDSFLAG', 'RENDER_CHANNELS', 'RENDER_SRATE', 'RENDER_STARTPOS', 'RENDER_ENDPOS', 'RENDER_TAILFLAG', 'RENDER_ADDTOPROJ', 'RENDER_DITHER', 'RENDER_NORMALIZE' }
+  local strings = { 'RENDER_FILE', 'RENDER_PATTERN', 'RENDER_FORMAT', 'RENDER_FORMAT2' }
+  local saved, selected = {}, {}
+  for _, k in ipairs(numbers) do saved[k] = r.GetSetProjectInfo(0, k, 0, false) end
+  for _, k in ipairs(strings) do local _, v = r.GetSetProjectInfo_String(0, k, '', false) saved[k] = v end
+  for i = 0, r.CountSelectedTracks2(0, true) - 1 do selected[#selected + 1] = r.GetSelectedTrack2(0, i, true) end
+  local dirty = r.IsProjectDirty(0)
+  local files = array()
+  local function go(settings, pattern)
+    local v = { RENDER_SETTINGS = settings, RENDER_BOUNDSFLAG = 0, RENDER_CHANNELS = 2, RENDER_SRATE = 0, RENDER_STARTPOS = a.startSec, RENDER_ENDPOS = a.stopSec, RENDER_TAILFLAG = 0, RENDER_ADDTOPROJ = 0, RENDER_DITHER = 0, RENDER_NORMALIZE = 0 }
+    for k, x in pairs(v) do r.GetSetProjectInfo(0, k, x, true) end
+    r.GetSetProjectInfo_String(0, 'RENDER_FILE', a.dir, true)
+    r.GetSetProjectInfo_String(0, 'RENDER_PATTERN', pattern, true)
+    r.GetSetProjectInfo_String(0, 'RENDER_FORMAT', 'ZXZhdyAAAA==', true) -- 32-bit float WAV
+    r.GetSetProjectInfo_String(0, 'RENDER_FORMAT2', '', true)
+    r.Main_OnCommand(42230, 0) -- Render with the current settings, close the window by itself
+  end
+  local ok, err = pcall(function()
+    r.PreventUIRefresh(1)
+    r.SetOnlyTrackSelected(nil)
+    local stems, master = 0, false
+    for _, id in ipairs(a.ids) do
+      if id == 'master' then master = true else r.SetTrackSelected(track(id), true); stems = stems + 1 end
+    end
+    if stems > 0 then go(2, 'mm-$tracknumber') end
+    if master then go(0, 'mm-master') end
+  end)
+  r.SetOnlyTrackSelected(nil)
+  for _, t in ipairs(selected) do r.SetTrackSelected(t, true) end
+  for _, k in ipairs(numbers) do r.GetSetProjectInfo(0, k, saved[k], true) end
+  for _, k in ipairs(strings) do r.GetSetProjectInfo_String(0, k, saved[k], true) end
+  r.PreventUIRefresh(-1)
+  if not ok then error(err, 0) end
+  for _, id in ipairs(a.ids) do
+    files[#files + 1] = id == 'master' and 'master' or math.floor(r.GetMediaTrackInfo_Value(track(id), 'IP_TRACKNUMBER'))
+  end
+  return { files = files, dirty = dirty }
+end
+
+function cmd.checkpoint() return serial(r.Undo_CanUndo2(0)) or 0 end
+function cmd.restore(a)
+  for _ = 1, 500 do
+    local undo, redo = r.Undo_CanUndo2(0), r.Undo_CanRedo2(0)
+    local u, d = serial(undo), serial(redo)
+    if u and u > a.token then r.Undo_DoUndo2(0)
+    elseif d and d <= a.token then r.Undo_DoRedo2(0)
+    elseif not u and undo and undo ~= '' and a.from and a.from > a.token and not (d and d > a.token) then
+      error('Something was changed by hand after the AI ("' .. undo .. '"). Undo that in REAPER first.', 0)
+    else return true end
+  end
+  return true
+end
+
+---------------------------------------------------------------- Loop
+local lastAlive = -10
+local function read(path) local f = io.open(path, 'rb') if not f then return end local s = f:read('a') f:close() return s end
+local function alive()
+  lastAlive = r.time_precise()
+  local f = io.open(ALIVE, 'wb')
+  if f then f:write(tostring(os.time())) f:close() end
+end
+local function tick()
+  if r.time_precise() - lastAlive > 1 then alive() end
+  local text = read(REQ)
+  if text then
+    os.remove(REQ)
+    local id
+    local ok, result = pcall(function()
+      local q = decode(text)
+      id = q.id
+      if not cmd[q.cmd] then error('Unknown command ' .. tostring(q.cmd), 0) end
+      return cmd[q.cmd](q.args or {})
+    end)
+    local answer = ok and encode({ id = id, result = result }) or encode({ id = id, error = tostring(result):gsub('^.-%.lua:%d+: ', '') .. '' })
+    alive() -- A render can take minutes.
+    local f = io.open(TMP, 'wb')
+    if f then f:write(answer) f:close() os.remove(RES) os.rename(TMP, RES) end
+  end
+  r.defer(tick)
+end
+os.remove(REQ) os.remove(RES)
+-- After a script restart, keep counting above the steps already in the undo history.
+counter = math.max(serial(r.Undo_CanUndo2(0)) or 0, serial(r.Undo_CanRedo2(0)) or 0)
+if r.atexit then r.atexit(function() os.remove(ALIVE) end) end
+if MOONMIX_TEST then MOONMIX_TEST.tick = tick MOONMIX_TEST.cmd = cmd else tick() end

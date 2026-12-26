@@ -1,0 +1,52 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, args: --mac, program: dist/mac-universal/Moonmix.app/Contents/MacOS/Moonmix, name: mac }
+          - { os: windows-latest, args: --win, program: dist/win-unpacked/Moonmix.exe, name: windows }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist -- ${{ matrix.args }}
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+      - name: Check the signature
+        if: runner.os == 'macOS'
+        run: |
+          codesign --verify --deep --strict --verbose=2 dist/mac-universal/Moonmix.app
+          lipo -archs dist/mac-universal/Moonmix.app/Contents/MacOS/Moonmix
+      - name: Try the finished app
+        run: |
+          npm install --no-save playwright@1
+          node test/app/run.js "${{ matrix.program }}" screenshots
+        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'screenshots-${{ matrix.name }}', path: screenshots, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'moonmix-${{ matrix.name }}', path: 'dist/Moonmix-*.*', if-no-files-found: error }
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: moonmix-*, path: files, merge-multiple: true }
+      - run: gh release create "$GITHUB_REF_NAME" files/*.dmg files/*.exe --title "Moonmix ${GITHUB_REF_NAME#v}" --notes-file "docs/release/$GITHUB_REF_NAME.md"
+        env: { GH_TOKEN: '${{ github.token }}' }

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="token" content="__TOKEN__">
+<title>Moonmix</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <img src="/icon.svg" alt="" width="30" height="30"><strong>Moonmix</strong>
+  <div class="segment" id="daw" role="group"><button data-daw="luna">Luna</button><button data-daw="reaper">Reaper</button></div>
+  <button id="status" class="status" data-title="refresh"><i></i><span></span></button>
+  <span class="space"></span>
+  <label class="pick"><span data-t="ai"></span><select id="provider"><option value="claude">Claude</option><option value="gemini">Gemini</option><option value="openai" data-t="own_server"></option></select></label>
+  <button id="lang" class="quiet"></button>
+  <button id="open-settings" class="quiet" data-t="settings"></button>
+</header>
+<main>
+  <section id="chat">
+    <div id="log" aria-live="polite"></div>
+    <div id="refs"></div>
+    <form id="composer">
+      <div class="actions" id="actions"></div>
+      <textarea id="text" rows="2"></textarea>
+      <div class="row">
+        <button type="button" id="attach" data-t="attach"></button><input type="file" id="file" accept="audio/*,.wav,.mp3,.flac,.m4a,.ogg,.aif,.aiff" multiple hidden>
+        <label class="check"><input type="checkbox" id="advise"><span data-t="advise"></span></label>
+        <span class="space"></span>
+        <button type="button" id="stop" class="warn" data-t="stop" hidden></button>
+        <button id="send" class="main" data-t="send"></button>
+      </div>
+    </form>
+  </section>
+  <section id="session">
+    <div class="head"><h2 id="session-name"></h2><p id="session-info"></p></div>
+    <div id="flip" class="segment" hidden><button data-flip="undo" data-t="before"></button><button data-flip="redo" data-t="after"></button></div>
+    <div id="channels"></div>
+    <button id="measure" data-t="measure"></button>
+  </section>
+</main>
+<div id="drop" hidden><p data-t="drop"></p></div>
+<dialog id="settings">
+  <form method="dialog">
+    <h2 data-t="settings"></h2>
+    <fieldset><legend>Reaper</legend>
+      <p data-t="reaper_help"></p>
+      <label><span data-t="reaper_dir"></span><input name="reaperDir"></label>
+      <button type="button" id="setup-reaper" data-t="reaper_install"></button><p class="note" id="reaper-note"></p>
+    </fieldset>
+    <fieldset><legend>Claude</legend>
+      <p id="claude-help"></p>
+      <label><span data-t="model"></span><input name="claudeModel" list="claude-models"><datalist id="claude-models"><option value="opus"><option value="sonnet"><option value="haiku"></datalist></label>
+    </fieldset>
+    <fieldset><legend>Gemini</legend>
+      <p id="gemini-help"></p>
+      <button type="button" id="setup-gemini"></button>
+      <label><span data-t="model"></span><input name="agyModel"></label>
+    </fieldset>
+    <fieldset><legend data-t="own_server"></legend>
+      <p data-t="server_help"></p>
+      <label><span data-t="url"></span><input name="openaiUrl" type="url" placeholder="http://192.168.1.20:11434/v1"></label>
+      <label><span data-t="key"></span><input name="openaiKey" type="password" autocomplete="off"></label>
+      <label><span data-t="model"></span><input name="openaiModel" list="models"><datalist id="models"></datalist></label>
+      <button type="button" id="load-models" data-t="load_models"></button><p class="note" id="models-note"></p>
+      <label><span data-t="context"></span><input name="openaiContext" type="number" min="16" max="2000"></label>
+    </fieldset>
+    <fieldset><legend data-t="limits"></legend>
+      <label class="check"><input type="checkbox" name="allowInstruments"><span data-t="allow_instruments"></span></label>
+    </fieldset>
+    <menu><button value="cancel" class="quiet" data-t="cancel"></button><button value="save" class="main" data-t="save"></button></menu>
+  </form>
+</dialog>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

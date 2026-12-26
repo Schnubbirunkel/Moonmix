@@ -1,0 +1,80 @@
+{
+  "name": "moonmix",
+  "productName": "Moonmix",
+  "version": "0.2.0",
+  "description": "AI mixing and mastering for LUNA and REAPER",
+  "author": "Schnubbirunkel",
+  "homepage": "https://github.com/Schnubbirunkel/Moonmix",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Schnubbirunkel/Moonmix.git"
+  },
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "main": "electron/main.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "app": "electron .",
+    "start": "node src/main.js",
+    "demo": "node src/main.js --demo",
+    "test": "node --test test/*.test.js",
+    "test:app": "node test/app/run.js",
+    "dist": "electron-builder --publish never"
+  },
+  "build": {
+    "appId": "io.github.schnubbirunkel.moonmix",
+    "copyright": "Copyright © 2026 Schnubbirunkel",
+    "asar": false,
+    "files": [
+      "electron/**",
+      "src/**",
+      "public/**",
+      "reaper/**",
+      "vendor/**",
+      "LICENSE",
+      "package.json"
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "category": "public.app-category.music",
+      "artifactName": "Moonmix-${version}-Mac.${ext}",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Moonmix verbindet sich mit deinem eigenen KI-Server im Heimnetz. / Moonmix connects to your own AI server on your network."
+      }
+    },
+    "dmg": {
+      "title": "Moonmix"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Moonmix-${version}-Windows.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false
+    }
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  }
+}
