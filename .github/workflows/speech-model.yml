@@ -1,0 +1,30 @@
+# Puts the speech model for voice input into a release of its own, which the app downloads from.
+# Only needed again for a new model: push to the branch "speech-model".
+name: Speech model
+on: { push: { branches: [speech-model] } }
+permissions: { contents: write }
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: speech-parakeet-v3
+      NAME: sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8
+      SUM: 45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d
+    steps:
+      - run: |
+          curl -fsSL -o model.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$NAME.tar.bz2"
+          echo "$SUM  model.tar.bz2" | sha256sum -c
+          tar xjf model.tar.bz2
+          mkdir out
+          for f in encoder.int8.onnx encoder.int8.weights decoder.int8.onnx joiner.int8.onnx tokens.txt; do gzip -9nc "$NAME/$f" > "out/$f.gz"; done
+          sha256sum out/*
+          cat > notes.md <<'N'
+          Das ist kein Update, sondern die Spracherkennung für die Spracheingabe. Moonmix lädt sie bei Bedarf selbst, du musst hier nichts tun.
+
+          This is not an update but the speech model for voice input. Moonmix downloads it by itself when needed.
+
+          Model: [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted to ONNX and quantised to 8 bit by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). The files are unchanged, only compressed.
+          N
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Spracherkennung / Speech model" --notes-file notes.md
