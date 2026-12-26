@@ -491,7 +491,7 @@ function cmd.writeAutomation(a)
         else ok = math.abs(got - want[i]) < 0.01 end
         if not ok then
           r.SetEnvelopeStateChunk(env, before, false)
-          if what == 'gain' then error(string.format('REAPER would play %.1f dB instead of %.1f dB at %.2f s, so nothing was written. Automation reaches only a few dB above the fader (now %.1f dB): raise the fader first', db(got) + fader, p.value, p.sec, fader), 0) end
+          if what == 'gain' then error(string.format('REAPER would play %.1f dB instead of %.1f dB at %.2f s, so nothing was written', db(got) + fader, p.value, p.sec), 0) end
           error('REAPER did not take the values, so nothing was written', 0)
         end
       end

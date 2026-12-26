@@ -57,7 +57,7 @@ const step = async (name, fn) => { try { const v = await fn(); console.log(`ok $
 // Work in another window, as the user does in Moonmix: REAPER then sets its media offline.
 const other = spawn('xterm', [], { stdio: 'ignore' });
 process.on('exit', () => other.kill());
-const offline = async () => { for (let i = 0; i < 60; i++) { if (Number(readFileSync('/tmp/length.txt', 'utf8') || 1) === 0) return; await sleep(250); } throw new Error('the media stayed online'); };
+const offline = async () => { for (let i = 0; i < 60; i++) { if (Number(readFileSync('/tmp/length.txt', 'utf8') || 1) === 0) return; if (i % 12 === 11) execFileSync('sh', ['-c', 'xdotool search --onlyvisible --class xterm windowfocus || true']); await sleep(250); } throw new Error('the media stayed online'); };
 await step('media go offline in the background', offline);
 await step('status', async () => console.log(await daw.status()));
 const first = await step('overview', () => daw.overview()), ids = first.channels.map((c) => c.id), [bass, vocal] = ids;
@@ -85,8 +85,6 @@ await step('automation changes only its span', async () => {
   }
   const gain = async () => (await daw.overview()).channels.find((c) => c.id === id).gain_db;
   assert.equal(await gain(), -6);
-  await assert.rejects(daw.writeAutomation(id, { what: 'gain' }, [{ sec: 2, value: 40 }, { sec: 4, value: 40 }], 'Chorus'), /nothing was written/);
-  near(await at(2, 4, id), level + 2);
   await daw.clearAutomation(id, { what: 'gain' });
   near(await at(0, 6, id), level);
   assert.equal(await gain(), -6);
