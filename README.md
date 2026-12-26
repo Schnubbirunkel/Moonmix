@@ -43,6 +43,10 @@ Auf der [Release-Seite](https://github.com/Schnubbirunkel/Moonmix/releases/lates
 
 Moonmix sucht beim Start und danach alle sechs Stunden auf GitHub nach einer neuen Version. Gibt es eine, erscheint oben der Knopf „Update“. Ein Klick lädt sie, tauscht die App aus und startet sie neu. Von Hand suchst du in den Einstellungen unter „Updates“. Die Versionen bis 0.2.0 können das noch nicht, dort lädst du die neue App einmal selbst herunter.
 
+## Diktieren
+
+Mit „Diktieren“ sprichst du deine Wünsche ein, statt sie zu tippen. Beim ersten Mal lädt Moonmix dafür eine Spracherkennung (479 MB). Sie versteht Deutsch, Englisch und 23 weitere Sprachen und arbeitet nur auf deinem Computer. Der Text landet im Eingabefeld, du kannst ihn vor dem Senden noch ändern. Das Mikrofon wählst du in den Einstellungen.
+
 ## KI verbinden
 
 | KI | Was du brauchst | API-Schlüssel |
@@ -68,4 +72,4 @@ Fehlt eins der Programme, zeigen die Einstellungen den Befehl zum Installieren. 
 
 Mit [Node.js](https://nodejs.org) ab Version 22: `npm install`, dann `npm run app` für die App, `npm test` für die Tests und `npm run dist` für die Installationsdateien. `npm run app -- --demo` startet einen Demo-Song ohne DAW. `npm start` öffnet Moonmix ohne App im Browser, auch unter Linux.
 
-MIT-Lizenz. `vendor/luna-sdk` ist Universal Audios LUNA Builder SDK (Apache 2.0). Moonmix ist kein Produkt von Universal Audio oder Cockos.
+MIT-Lizenz. `vendor/luna-sdk` ist Universal Audios LUNA Builder SDK (Apache 2.0). Moonmix ist kein Produkt von Universal Audio oder Cockos. Die Spracherkennung ist NVIDIAs Parakeet TDT 0.6B v3 (CC BY 4.0) mit sherpa-onnx (Apache 2.0).

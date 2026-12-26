@@ -1,5 +1,5 @@
 // The desktop app: Moonmix in its own window. The program itself is the same as `npm start`.
-import { app, BrowserWindow, Menu, dialog, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, Menu, dialog, nativeTheme, shell, systemPreferences } from 'electron';
 import { execFile } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -76,7 +76,12 @@ async function start() {
   const outside = (url) => { if (/^https:\/\//.test(url)) void shell.openExternal(url); };
   win.webContents.setWindowOpenHandler(({ url }) => { outside(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(home)) { e.preventDefault(); outside(url); } });
-  win.webContents.session.setPermissionRequestHandler((_, __, answer) => answer(false));
+  // The microphone is for dictating, and only for our own page. macOS asks the user the first time.
+  win.webContents.session.setPermissionRequestHandler((_, permission, answer, details) => {
+    const mine = permission === 'media' && details.requestingUrl?.startsWith(home) && details.mediaTypes?.length === 1 && details.mediaTypes[0] === 'audio';
+    if (!mine || !MAC) return answer(mine);
+    systemPreferences.askForMediaAccess('microphone').then(answer, () => answer(false));
+  });
   win.once('ready-to-show', () => win.show());
   win.on('close', (e) => {
     if (closing || !moonmix.running) return;

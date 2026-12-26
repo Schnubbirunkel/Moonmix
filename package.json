@@ -1,7 +1,7 @@
 {
   "name": "moonmix",
   "productName": "Moonmix",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "AI mixing and mastering for LUNA and REAPER",
   "author": "Schnubbirunkel",
   "homepage": "https://github.com/Schnubbirunkel/Moonmix",
@@ -22,7 +22,7 @@
     "demo": "node src/main.js --demo",
     "test": "node --test test/*.test.js",
     "test:app": "node test/app/run.js",
-    "dist": "electron-builder --publish never"
+    "dist": "node build/platforms.js && electron-builder --publish never"
   },
   "build": {
     "appId": "io.github.schnubbirunkel.moonmix",
@@ -48,9 +48,11 @@
       ],
       "category": "public.app-category.music",
       "artifactName": "Moonmix-${version}-Mac.${ext}",
+      "x64ArchFiles": "**/node_modules/sherpa-onnx-darwin-*/**",
       "identity": "-",
       "hardenedRuntime": false,
       "extendInfo": {
+        "NSMicrophoneUsageDescription": "Moonmix hört nur zu, wenn du auf „Diktieren“ klickst. Deine Sprache bleibt auf diesem Computer. / Moonmix listens only when you click “Dictate”. Your voice stays on this computer.",
         "NSLocalNetworkUsageDescription": "Moonmix verbindet sich mit deinem eigenen KI-Server im Heimnetz. / Moonmix connects to your own AI server on your network."
       }
     },
@@ -76,5 +78,8 @@
   "devDependencies": {
     "electron": "45.8.2",
     "electron-builder": "26.18.0"
+  },
+  "dependencies": {
+    "sherpa-onnx-node": "2.0.4"
   }
 }

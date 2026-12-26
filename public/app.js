@@ -95,6 +95,93 @@ async function loadSession() {
   drawSession();
 }
 
+/* ---------- Dictating ---------- */
+const LONGEST = 180, SILENT = 0.0005; // Seconds; the loudest level of an input nothing is plugged into.
+let take; // The recording that runs, or the one being recognised.
+const device = () => { try { return localStorage.getItem('microphone') ?? ''; } catch { return ''; } };
+function drawSpeech() {
+  const s = state.speech, mic = $('#mic'), secs = take?.started ? Math.floor((Date.now() - take.started) / 1000) : 0;
+  mic.classList.toggle('live', Boolean(take?.started));
+  mic.setAttribute('aria-pressed', Boolean(take?.started));
+  mic.disabled = Boolean(take && !take.started);
+  mic.querySelector('span').textContent = take?.started ? `${t('mic_stop')} ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}` : take ? t(take.busy ? 'mic_busy' : 'moving') : s.loading ? `${t('mic')} ${s.progress ?? 0} %` : t('mic');
+  $('#mic-drop').hidden = !take?.started;
+  $('#speech-text').textContent = fill('speech_text', { n: s.megabytes });
+  $('#speech-progress').hidden = !s.loading;
+  $('#speech-progress').value = s.progress ?? 0;
+  $('#speech-note').textContent = s.loading ? fill('speech_loading', { p: s.progress ?? 0 }) : s.ready ? t('speech_done') : s.error ? t(s.error) : '';
+  $('#speech-note').classList.toggle('bad', Boolean(s.error));
+  $('#speech-load').hidden = s.ready || s.loading;
+  $('#speech-later').textContent = t(s.loading || s.ready ? 'speech_hide' : 'later');
+  $('#speech-state').textContent = t(s.ready ? 'speech_is_ready' : 'speech_is_missing');
+  $('#speech-remove').hidden = !s.ready;
+}
+async function dictate() {
+  if (take?.started) return take.recorder.stop();
+  if (take) return;
+  if (!state.speech.ready) { drawSpeech(); return $('#speech-dialog').showModal(); }
+  const mine = (take = { chunks: [], loudest: 0 });
+  drawSpeech();
+  try {
+    const wish = { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true };
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { ...wish, ...(device() && { deviceId: { exact: device() } }) } }); } catch (e) {
+      if (!device() || !['OverconstrainedError', 'NotFoundError'].includes(e.name)) throw e;
+      stream = await navigator.mediaDevices.getUserMedia({ audio: wish }); // The chosen one is not connected.
+    }
+    api('POST', 'speech-warm').catch(() => {});
+    mine.name = stream.getAudioTracks()[0].label;
+    const context = new AudioContext(), meter = context.createAnalyser(), wave = new Float32Array(meter.fftSize);
+    context.createMediaStreamSource(stream).connect(meter);
+    const recorder = (mine.recorder = new MediaRecorder(stream));
+    const clock = setInterval(() => {
+      meter.getFloatTimeDomainData(wave);
+      const peak = wave.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+      mine.loudest = Math.max(mine.loudest, peak);
+      $('#mic').style.setProperty('--level', Math.min(1, Math.sqrt(peak)).toFixed(2));
+      drawSpeech();
+      if (Date.now() - mine.started > LONGEST * 1000) recorder.stop();
+    }, 100);
+    recorder.ondataavailable = (e) => mine.chunks.push(e.data);
+    recorder.onstop = () => { clearInterval(clock); for (const track of stream.getTracks()) track.stop(); void context.close(); void recognise(mine); };
+    stream.getAudioTracks()[0].onended = () => { if (recorder.state !== 'inactive') recorder.stop(); }; // Unplugged.
+    recorder.start();
+    mine.started = Date.now();
+  } catch (e) {
+    take = undefined;
+    add({ type: 'error', error: t({ NotAllowedError: state.platform === 'darwin' ? 'mic_blocked_mac' : 'mic_blocked', NotFoundError: 'mic_none' }[e.name] ?? 'mic_taken') });
+  }
+  drawSpeech();
+}
+async function recognise(mine) {
+  mine.started = undefined; mine.busy = true;
+  drawSpeech();
+  try {
+    if (mine.dropped) return;
+    if (mine.loudest < SILENT) throw new Error(fill('mic_silent', { n: mine.name }));
+    const audio = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await new Blob(mine.chunks).arrayBuffer());
+    const { text } = await api('POST', 'speech', new Blob([audio.getChannelData(0)]));
+    if (!text) throw new Error(t('mic_nothing'));
+    // At the cursor, so that several takes and typing go together.
+    const box = $('#text'), before = box.value.slice(0, box.selectionStart), after = box.value.slice(box.selectionEnd);
+    box.setRangeText(`${before && !/\s$/.test(before) ? ' ' : ''}${text}${after && !/^\s/.test(after) ? ' ' : ''}`, box.selectionStart, box.selectionEnd, 'end');
+    box.focus();
+  } catch (e) { fail(e); } finally { take = undefined; drawSpeech(); }
+}
+async function drawMicrophones() {
+  const list = $('#mic-device'), option = (value, text) => { const o = el('option', '', text); o.value = value; return o; };
+  let found = [];
+  try { found = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput' && d.deviceId && !['default', 'communications'].includes(d.deviceId)); } catch { /* Then only the default. */ }
+  list.replaceChildren(option('', t('mic_default')), ...found.map((d, i) => option(d.deviceId, d.label || `${t('mic_device')} ${i + 1}`)));
+  list.value = found.some((d) => d.deviceId === device()) ? device() : '';
+}
+$('#mic').onclick = dictate;
+$('#mic-drop').onclick = () => { if (take?.started) { take.dropped = true; take.recorder.stop(); } };
+$('#mic-device').onchange = (e) => { try { localStorage.setItem('microphone', e.target.value); } catch { /* Then it is the default next time. */ } };
+$('#speech-later').onclick = () => $('#speech-dialog').close();
+$('#speech-load').onclick = () => api('POST', 'speech-load').catch(fail);
+$('#speech-remove').onclick = async () => { try { state = await api('POST', 'speech-remove'); drawSpeech(); } catch (e) { fail(e); } };
+
 /* ---------- Everything else ---------- */
 function draw() {
   const s = state.settings;
@@ -120,6 +207,7 @@ function draw() {
     return chip;
   }), ...(loadingRef ? [el('span', '', t('analysing'))] : []));
   drawUpdate();
+  drawSpeech();
   running();
 }
 function running() {
@@ -411,6 +499,7 @@ $('#open-settings').onclick = async () => {
   f.allowInstruments.checked = s.allowInstruments;
   $('#reaper-note').textContent = $('#models-note').textContent = $('#check-note').textContent = '';
   drawSettings();
+  void drawMicrophones();
   dialog.returnValue = '';
   dialog.showModal();
 };
@@ -480,7 +569,7 @@ let refresh;
 const events = new EventSource(`/api/events?token=${token}`);
 events.onmessage = ({ data }) => {
   const e = JSON.parse(data);
-  if (e.type === 'presets') { state.presets = e.presets; running(); } else if (e.type === 'update') { state.update = e.update; drawUpdate(); } else if (e.type === 'text') { state.log.push(e); onText(e); } else if (e.type === 'running') { state.running = e.running; if (e.history) state.history = e.history; running(); } else if (e.type === 'measured') { for (const r of e.rows) measured.set(r.name, r); drawSession(); } else if (e.type === 'session_changed') { state.history = e.history; drawHistory(); for (const m of measured.values()) m.stale = true; clearTimeout(refresh); refresh = setTimeout(loadSession, 1200); } else add(e);
+  if (e.type === 'presets') { state.presets = e.presets; running(); } else if (e.type === 'speech') { state.speech = e.speech; drawSpeech(); } else if (e.type === 'update') { state.update = e.update; drawUpdate(); } else if (e.type === 'text') { state.log.push(e); onText(e); } else if (e.type === 'running') { state.running = e.running; if (e.history) state.history = e.history; running(); } else if (e.type === 'measured') { for (const r of e.rows) measured.set(r.name, r); drawSession(); } else if (e.type === 'session_changed') { state.history = e.history; drawHistory(); for (const m of measured.values()) m.stale = true; clearTimeout(refresh); refresh = setTimeout(loadSession, 1200); } else add(e);
 };
 let lost = false;
 events.onerror = () => { lost = true; };

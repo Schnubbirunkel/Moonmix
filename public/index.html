@@ -30,6 +30,8 @@
       <textarea id="text" rows="2"></textarea>
       <div class="row">
         <button type="button" id="attach" data-t="attach"></button><input type="file" id="file" accept="audio/*,.wav,.mp3,.flac,.m4a,.ogg,.aif,.aiff" multiple hidden>
+        <button type="button" id="mic"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 15a3.5 3.5 0 0 0 3.5-3.5v-5a3.5 3.5 0 0 0-7 0v5A3.5 3.5 0 0 0 12 15Zm6.5-3.5a6.5 6.5 0 0 1-13 0M12 18v3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><i></i><span></span></button>
+        <button type="button" id="mic-drop" class="quiet" data-t="mic_drop" hidden></button>
         <label class="check"><input type="checkbox" id="advise"><span data-t="advise"></span></label>
         <span class="space"></span>
         <button type="button" id="stop" class="warn" data-t="stop" hidden></button>
@@ -59,6 +61,15 @@
     <progress id="update-progress" max="100" hidden></progress>
     <p id="update-note" class="note" role="status"></p>
     <menu><button id="update-later" class="quiet" data-t="later"></button><button id="update-now" class="main" data-t="update_now"></button></menu>
+  </div>
+</dialog>
+<dialog id="speech-dialog">
+  <div class="sheet">
+    <h2 data-t="speech_title"></h2>
+    <p id="speech-text"></p>
+    <progress id="speech-progress" max="100" hidden></progress>
+    <p id="speech-note" class="note" role="status"></p>
+    <menu><button id="speech-later" class="quiet"></button><button id="speech-load" class="main" data-t="speech_load"></button></menu>
   </div>
 </dialog>
 <dialog id="save-dialog">
@@ -125,6 +136,11 @@
     </fieldset>
     <fieldset><legend data-t="limits"></legend>
       <label class="check"><input type="checkbox" name="allowInstruments"><span data-t="allow_instruments"></span></label>
+    </fieldset>
+    <fieldset><legend data-t="mic"></legend>
+      <p id="speech-state"></p>
+      <label><span data-t="mic_device"></span><select id="mic-device"></select></label>
+      <button type="button" id="speech-remove" data-t="speech_remove"></button>
     </fieldset>
     <fieldset id="version" hidden><legend data-t="updates"></legend>
       <p id="version-text"></p>

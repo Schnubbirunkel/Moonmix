@@ -14,6 +14,7 @@ import { openInTerminal } from './providers/cli.js';
 import * as claude from './providers/claude.js';
 import * as gemini from './providers/gemini.js';
 import * as openai from './providers/openai.js';
+import { Speech } from './speech.js';
 import { Toolbox } from './tools.js';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
@@ -35,6 +36,7 @@ export class App {
     });
     this.toolbox = new Toolbox({ history: this.history, getDaw: async () => this.daw(), settings: () => store.settings, references: () => store.references, onEvent: (e) => this.onTool(e), ...toolbox });
     this.presets = new Presets(join(store.dir, 'presets'));
+    this.speech = new Speech({ dir: join(store.dir, 'speech-parakeet-v3'), send: (e) => this.send(e) });
     this.newChat();
   }
   /** Only the desktop app can replace itself, so it brings the updater. */
@@ -211,7 +213,7 @@ export class App {
     const daw = this.store.settings.daw;
     const s = this.store.settings;
     return {
-      settings: this.publicSettings(), references: this.store.references, presets: this.presets.list(), log: this.log, running: Boolean(this.running), update: this.updater?.view() ?? null, history: this.history.key?.startsWith(`${daw}:`) ? this.history.view() : null, demo: this.demo,
+      settings: this.publicSettings(), references: this.store.references, presets: this.presets.list(), log: this.log, running: Boolean(this.running), update: this.updater?.view() ?? null, speech: this.speech.view(), history: this.history.key?.startsWith(`${daw}:`) ? this.history.view() : null, demo: this.demo,
       reaperDir: defaultReaperDir(), platform: process.platform,
       providers: { claude: Boolean(claude.find(s)), agy: Boolean(gemini.find(s)), agySetUp: gemini.isSetUp(this.mcpUrl) },
     };
@@ -233,6 +235,10 @@ export class App {
     'POST preset-plan': (b) => { if (this.running) throw new Error('busy'); return this.planPreset(b.name); },
     'POST preset-apply': (b) => { this.applyPreset(b); },
     'POST preset-delete': (b) => { this.presets.remove(b.name); return { presets: this.presets.list() }; },
+    'POST speech-load': () => { void this.speech.load(); },
+    'POST speech-cancel': () => { this.speech.cancel(); },
+    'POST speech-remove': () => { this.speech.remove(); return this.state(); },
+    'POST speech-warm': () => { this.speech.warm(); },
     'POST measure': async () => { await this.toolbox.call('measure', {}); },
     'POST settings': (b) => {
       if (this.running) throw new Error('busy');
@@ -281,6 +287,10 @@ export class App {
           await this.addReference(decodeURIComponent(req.headers['x-name'] ?? 'Audio'), await body(req, 1.5e9, true));
           return json(200, this.state());
         }
+        if (name === 'speech' && req.method === 'POST') {
+          const b = await body(req, 4 * 16000 * 300, true); // 5 minutes at most.
+          return json(200, { text: await this.speech.transcribe(new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length - (b.length % 4)))) });
+        }
         const route = this.routes[`${req.method} ${name}`];
         if (!route) return json(404, { error: 'not found' });
         return json(200, (await route(req.method === 'POST' ? JSON.parse((await body(req, 1e6)) || '{}') : {})) ?? { ok: true });
@@ -298,7 +308,7 @@ export class App {
     this.server.requestTimeout = 0;
     return new Promise((resolve, reject) => this.server.once('error', reject).listen(this.port, '127.0.0.1', () => { this.port = this.server.address().port; resolve(this); }));
   }
-  async close() { this.running?.abort(); for (const c of this.clients) c.end(); this.server?.closeAllConnections(); this.server?.close(); await Promise.all(Object.values(this.daws).map((d) => d.close())); }
+  async close() { this.running?.abort(); this.speech.cancel(); this.speech.close(); for (const c of this.clients) c.end(); this.server?.closeAllConnections(); this.server?.close(); await Promise.all(Object.values(this.daws).map((d) => d.close())); }
 }
 function body(req, limit, raw) {
   return new Promise((resolve, reject) => {
