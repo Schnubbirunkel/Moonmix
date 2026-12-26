@@ -422,6 +422,20 @@ function cmd.loadPlugin(a)
     return { slot = r.TrackFX_GetFXGUID(t, to or before) }
   end)
 end
+function cmd.envs(a)
+  local out = array()
+  local t = track(a.id)
+  for i = 0, r.CountTrackEnvelopes(t) - 1 do
+    local e = r.GetTrackEnvelope(t, i)
+    local _, name = r.GetEnvelopeName(e)
+    local mode, pts, vals = r.GetEnvelopeScalingMode(e), array(), array()
+    for p = 0, r.CountEnvelopePoints(e) - 1 do local _, tm, v, sh = r.GetEnvelopePoint(e, p) pts[#pts + 1] = tm .. '=' .. v .. '/' .. sh .. '=' .. r.ScaleFromEnvelopeMode(mode, v) end
+    for _, x in ipairs({ 0, 0.5, 1.5, 3, 5 }) do local _, v = r.Envelope_Evaluate(e, x, 48000, 1) vals[#vals + 1] = x .. ':' .. v end
+    local _, chunk = r.GetEnvelopeStateChunk(e, '', false)
+    out[#out + 1] = { name = name, mode = mode, pts = pts, vals = vals, chunk = chunk }
+  end
+  return { envs = out, auto = r.GetTrackAutomationMode(t), vol = r.GetMediaTrackInfo_Value(t, 'D_VOL'), scale1 = r.ScaleToEnvelopeMode(1, 1), cfg = select(2, r.get_config_var_string('volenvrange')) , cfg2 = select(2, r.get_config_var_string('defvolenvmode')) }
+end
 function cmd.presets(a)
   local t = track(a.id)
   local fx = fxIndex(t, a.slot)

@@ -173,7 +173,7 @@ export class App {
         // Mix and master are steps of their own, so Raw, Mix and Master keep working.
         for (const part of ['mix', 'master']) {
           if (!(part === 'mix' ? mix : master) || !preset.channels.some((c) => (c.kind === 'master') === (part === 'master'))) continue;
-          try { await apply(daw, preset, { part, map, problems, signal }); } finally { await this.history.add(daw, { tool: 'apply_preset', where: name, master: part === 'master' }); }
+          try { await apply(daw, preset, { part, map, problems, signal }); } finally { await this.history.add(daw, { tool: 'apply_preset', where: `${name} (${part === 'mix' ? 'Mix' : 'Master'})`, master: part === 'master' }); }
         }
         this.moved = true;
       } catch (e) { this.record({ type: 'tool', state: 'error', name: 'apply_preset', where: name, error: e.message }); return; } finally { this.send({ type: 'session_changed', history: this.history.view() }); }

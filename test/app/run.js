@@ -67,6 +67,12 @@ await page.click('#lose-jump'); // Asks first, then goes to the saved state.
 await page.waitForFunction(() => !document.querySelector('#stop').hidden);
 await page.waitForFunction(() => document.querySelector('#stop').hidden);
 assert.equal(await page.locator('#saved span').count(), 1);
+await page.click('#save-preset');
+await page.fill('#preset-name', 'Rock');
+await page.press('#preset-name', 'Enter');
+await page.click('#use-preset:not([disabled])');
+await page.click('#use-go:not([disabled])');
+await page.waitForSelector('text=Das Preset ist drauf');
 await page.click('#lang');
 await page.waitForSelector('html[lang=en]');
 await page.waitForTimeout(1500);
