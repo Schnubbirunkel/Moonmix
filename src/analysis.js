@@ -158,7 +158,7 @@ export function analyze({ channels, sampleRate }, { timeline = false } = {}) {
     band_balance_db: spec.balance,
   };
   if (over) result.samples_over_0dbfs = over;
-  if (R) Object.assign(result, { correlation: r2(lr / Math.sqrt(ll * rr)), left_minus_right_db: r1(db(ll / rr)), side_percent: spec.side, band_width_percent: spec.width });
+  if (R) Object.assign(result, { correlation: ll && rr ? r2(lr / Math.sqrt(ll * rr)) : 0, left_minus_right_db: Math.max(-99, Math.min(99, r1(db(ll / rr)) ?? (ll > rr ? 99 : -99))), side_percent: spec.side, band_width_percent: spec.width });
   if (timeline) {
     const size = Math.max(10, Math.ceil(steps.length / 24)), points = [];
     for (let i = 0; i < steps.length; i += size) points.push({ sec: r1(i / 10), lufs: r1(Math.max(-70, LUFS(mean([...steps.slice(i, i + size)])))) });

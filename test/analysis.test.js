@@ -29,6 +29,8 @@ test('bands, width and silence', () => {
   near(low.band_balance_db.bass, 0); assert.equal(low.side_percent, 0); assert.equal(low.correlation, 1);
   const wide = analyze({ channels: [sine(3000, -10), sine(3000, -10).map((v) => -v)], sampleRate: RATE });
   assert.equal(wide.side_percent, 100); near(wide.band_balance_db.presence, 0);
+  const left = analyze({ channels: [sine(500, -10), new Float32Array(RATE * 20)], sampleRate: RATE });
+  assert.deepEqual([left.left_minus_right_db, left.correlation], [99, 0]);
   assert.equal(analyze({ channels: [new Float32Array(RATE)], sampleRate: RATE }).silent, true);
   assert.ok(compare(low, wide).band_balance_db.presence > 20);
 });
@@ -38,7 +40,7 @@ test('WAV round trip in 16, 24 and 32 bit', () => {
   assert.throws(() => parseWav(Buffer.from('nonsense nonsense')));
 });
 test('display values', () => {
-  for (const [s, v] of [['-18.5 dB', -18.5], ['2.5 kHz', 2500], ['2,5 kHz', 2500], ['300 Hz', 300], ['1.2 s', 1200], ['30 ms', 30], ['4.0:1', 4], ['−6 dB', -6], ['-inf dB', -1e6], ['L30', -30], ['Opto', null], ['50 %', 50]]) assert.equal(parseDisplay(s), v, s);
+  for (const [s, v] of [['-18.5 dB', -18.5], ['2.5 kHz', 2500], ['2,5 kHz', 2500], ['300 Hz', 300], ['1.2 s', 1200], ['30 ms', 30], ['4.0:1', 4], ['−6 dB', -6], ['-inf dB', -1e6], ['L30', -30], ['Opto', null], ['50 %', 50], ['-18dB', -18], ['-0.5db', -0.5], ['+12st', 12], ['1/8', null], ['1/4 T', null]]) assert.equal(parseDisplay(s), v, s);
 });
 test('finds the setting behind a display value, also when it runs backwards or not in order', async () => {
   const log = (n) => { const f = 20 * 1000 ** n; return f >= 1000 ? `${(f / 1000).toFixed(2)} kHz` : `${f.toFixed(0)} Hz`; };
@@ -47,5 +49,7 @@ test('finds the setting behind a display value, also when it runs backwards or n
   near(parseDisplay((await seekDisplay('8', (n) => `${(10 * Math.sin(Math.PI * n)).toFixed(2)}`)).display), 8, 0.1);
   assert.equal((await seekDisplay('+30 dB', (n) => `${(n * 24 - 12).toFixed(1)} dB`)).exact, false);
   assert.equal((await seekDisplay('fet', (n) => ['VCA', 'FET', 'Opto'][Math.min(2, Math.floor(n * 3))])).display, 'FET');
+  assert.equal((await seekDisplay('1/8', (n) => ['1/4', '1/8', '1/16'][Math.min(2, Math.floor(n * 3))])).display, '1/8');
+  near(parseDisplay((await seekDisplay('0.3 ms', (n) => `${(n * n * 10).toFixed(2)} ms`)).display), 0.3, 0.011);
   assert.equal((await seekDisplay('Tube', () => 'VCA')).normalized, null);
 });

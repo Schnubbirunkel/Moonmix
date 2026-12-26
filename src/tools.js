@@ -50,7 +50,7 @@ const TOOLS = [
   ['create_bus', 'Create a stereo bus, for groups or for effects such as reverb and delay.', obj({ name: S('Name') }, ['name']), true],
   ['set_output', 'Route a channel\'s main output into a bus. Only when a group bus is needed.', obj({ channel: CH, bus: S('Name or id of the bus, or of the master') }, ['channel', 'bus']), true],
   ['set_send', 'Create, change or remove a send from a channel to a bus.', obj({ channel: CH, bus: S('Name or id of the bus'), gain_db: N('Send level in dB'), pre_fader: B(''), mute: B(''), remove: B('true removes the send') }, ['channel', 'bus']), true],
-  ['write_automation', 'Write automation points, replacing the points in that time span. gain is the level in dB the fader should have at that time (same scale as gain_db, so the current gain_db means no change), pan -100 to 100, plug-in parameters 0 to 1. The curve is linear between points: set two points close together for a step.', obj({
+  ['write_automation', 'Write automation points, replacing the points in that time span. gain is the level in dB the fader should have at that time (same scale as gain_db, so the current gain_db means no change), pan -100 to 100, plug-in parameters 0 to 1. The curve is linear between points: set two points close together for a step. Outside the span from the first to the last point everything stays as it was.', obj({
     ...TARGET, points: list(obj({ sec: N('Time in seconds'), bar: N('Or: start of this bar'), value: N('Value') }, ['value'])),
   }, ['channel', 'target', 'points']), true],
   ['clear_automation', 'Remove all automation points of one target.', obj(TARGET, ['channel', 'target']), true],
@@ -182,13 +182,16 @@ export class Toolbox {
     const { channels } = await this.session(daw, true);
     const chosen = a.channels?.length ? await Promise.all(a.channels.map((c) => this.find(daw, c))) : channels.filter((c) => !c.mute);
     const range = await this.range(daw, a), results = await this.renderAndMeasure(daw, chosen, range, a.point, { timeline: a.timeline === true });
+    // The times of the song, not of the part that was measured.
+    for (const r of results) for (const p of r.loudness_over_time ?? []) p.sec = Math.round((p.sec + range.startSec) * 10) / 10;
     const failed = results.filter((r) => r.error);
     if (failed.length === results.length) throw new Error(`Nothing was rendered: ${failed[0]?.error}`);
-    const m = chosen.findIndex((c) => c.kind === 'master');
+    const m = chosen.findIndex((c) => c.kind === 'master'), solo = channels.filter((c) => c.solo).map((c) => c.name);
     this.onEvent({ type: 'measured', rows: chosen.map((c, i) => ({ name: c.name, kind: c.kind, ...results[i] })) });
     return {
       range_s: [range.startSec, range.stopSec], columns: COLUMNS, rows: chosen.map((c, i) => row(c.name, results[i])),
       ...(a.timeline ? { loudness_over_time: Object.fromEntries(chosen.map((c, i) => [c.name, results[i].loudness_over_time ?? []])) } : {}),
+      ...(solo.length && results.some((r) => r.silent) ? { solo_warning: `Silence can come from solo: ${solo.join(', ')} is on solo, so other channels are not heard` } : {}),
       ...(m >= 0 && results[m].samples_over_0dbfs ? { warning: `The master goes over 0 dBFS (${results[m].samples_over_0dbfs} samples)` } : {}),
     };
   }
@@ -205,6 +208,7 @@ export class Toolbox {
     const changes = [];
     for (const { channel, ...c } of a.changes) {
       if (c.gain_db !== undefined && !(c.gain_db >= -144 && c.gain_db <= 12)) throw new Error('gain_db must be between -144 and 12');
+      for (const k of ['pan', 'pan_left', 'pan_right', 'width']) if (c[k] !== undefined && !(Math.abs(c[k]) <= 100)) throw new Error(`${k} must be between -100 and 100`);
       changes.push({ id: (await this.find(daw, channel)).id, ...c });
     }
     await daw.setMix(changes, 'Moonmix: Mix');
@@ -256,6 +260,7 @@ export class Toolbox {
   }
   async set_send(daw, a) {
     const c = await this.find(daw, a.channel), bus = await this.find(daw, a.bus);
+    if (a.gain_db !== undefined && !(a.gain_db >= -144 && a.gain_db <= 12)) throw new Error('gain_db must be between -144 and 12');
     if (!a.remove) await this.noLoop(daw, c, bus);
     await daw.setSend(c.id, bus.id, { gain_db: a.gain_db, pre_fader: a.pre_fader, mute: a.mute, remove: a.remove }, 'Moonmix: Send');
   }
@@ -282,6 +287,8 @@ export class Toolbox {
       const sec = p.bar !== undefined ? await daw.barToSec(p.bar) : p.sec;
       if (!(sec >= 0) || !Number.isFinite(p.value)) throw new Error('Every point needs sec or bar, and a value');
       if (a.target === 'gain' && p.value > 12) throw new Error('gain must not exceed 12 dB');
+      if (a.target === 'pan' && Math.abs(p.value) > 100) throw new Error('pan must be between -100 and 100');
+      if (a.target === 'plugin_param' && !(p.value >= 0 && p.value <= 1)) throw new Error('Plug-in parameters go from 0 to 1');
       points.push({ sec, value: p.value });
     }
     if (!points.length) throw new Error('"points" is empty');

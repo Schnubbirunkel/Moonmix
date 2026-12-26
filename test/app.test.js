@@ -12,7 +12,7 @@ import { History } from '../src/history.js';
 import { openInTerminal } from '../src/providers/cli.js';
 import * as gemini from '../src/providers/gemini.js';
 import { match } from '../src/presets.js';
-import { textCalls, trim } from '../src/providers/openai.js';
+import { complete, textCalls, trim } from '../src/providers/openai.js';
 import * as claude from '../src/providers/claude.js';
 import { transcript } from '../src/chats.js';
 import { sections } from '../src/tools.js';
@@ -403,4 +403,25 @@ test('a long conversation is retold from its newest part, and markers know where
   const t = transcript(log, 100);
   assert.ok(t.length <= 100 && t.endsWith('Nummer 99') && !t.includes('Nummer 1\n'));
   assert.deepEqual(sections({ length_s: 30, markers: [{ name: 'A', sec: 0 }, { name: 'R', sec: 5, end_sec: 9, region: true }, { name: 'B', sec: 12 }] }).map((m) => m.end_sec), [12, 9, 30]);
+});
+
+test('an answer that broke off is not forgotten, and stays readable for the server', () => {
+  const calls = [{ id: 'a' }, { id: 'b' }], sys = { role: 'system', content: 's' }, u = { role: 'user', content: 'u' }, asks = { role: 'assistant', content: '', tool_calls: calls }, a = { role: 'tool', tool_call_id: 'a', content: '1' };
+  assert.deepEqual(complete([sys, u]), [sys]);
+  assert.deepEqual(complete([sys, u, asks, a, { role: 'assistant', content: '' }]).slice(0, 4), [sys, u, asks, a]);
+  assert.deepEqual(complete([sys, u, asks, a, { role: 'tool', tool_call_id: 'b', content: '2' }, u, asks, a]).at(-1).tool_call_id, 'b');
+  assert.equal(complete([sys, u, asks, a, u]).length, 5);
+});
+
+test('LUNA: automation changes only its span, and times of a part are those of the song', async () => {
+  const { app } = await start(), daw = app.daws.luna, box = app.toolbox;
+  const points = async () => { const { controls: [c] } = await daw.automated('t5', { what: 'gain' }); await c.automation.load(); return c.automation.breakpoints.map((b) => b.value); };
+  await box.call('write_automation', { channel: 't5', target: 'gain', points: [{ sec: 4, value: -3 }, { sec: 8, value: -3 }] });
+  assert.deepEqual(await points(), [-8, -3, -3, -8]);
+  await box.call('write_automation', { channel: 't5', target: 'gain', points: [{ sec: 5, value: 0 }, { sec: 6, value: 0 }] });
+  assert.deepEqual(await points(), [-8, -3, -3, 0, 0, -3, -3, -8]);
+  await assert.rejects(box.call('write_automation', { channel: 't5', target: 'pan', points: [{ sec: 5, value: 200 }] }), /between -100 and 100/);
+  const m = await box.call('measure', { channels: ['t5'], start_sec: 4, end_sec: 8, timeline: true });
+  assert.equal(Object.values(m.loudness_over_time)[0][0].sec, 4);
+  await app.close();
 });

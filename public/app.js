@@ -572,7 +572,7 @@ let refresh;
 const events = new EventSource(`/api/events?token=${token}`);
 events.onmessage = ({ data }) => {
   const e = JSON.parse(data);
-  if (e.type === 'chat') { state.log = e.log; drawLog(); } else if (e.type === 'presets') { state.presets = e.presets; running(); } else if (e.type === 'speech') { state.speech = e.speech; drawSpeech(); } else if (e.type === 'update') { state.update = e.update; drawUpdate(); } else if (e.type === 'text') { state.log.push(e); onText(e); } else if (e.type === 'running') { state.running = e.running; if (e.history) state.history = e.history; running(); } else if (e.type === 'measured') { for (const r of e.rows) measured.set(r.name, r); drawSession(); } else if (e.type === 'session_changed') { state.history = e.history; drawHistory(); for (const m of measured.values()) m.stale = true; clearTimeout(refresh); refresh = setTimeout(loadSession, 1200); } else add(e);
+  if (e.type === 'chat') { state.log = e.log; drawLog(); measured.clear(); drawSession(); } else if (e.type === 'presets') { state.presets = e.presets; running(); } else if (e.type === 'speech') { state.speech = e.speech; drawSpeech(); } else if (e.type === 'update') { state.update = e.update; drawUpdate(); } else if (e.type === 'text') { state.log.push(e); onText(e); } else if (e.type === 'running') { state.running = e.running; if (e.history) state.history = e.history; running(); } else if (e.type === 'measured') { for (const r of e.rows) measured.set(r.name, r); drawSession(); } else if (e.type === 'session_changed') { state.history = e.history; drawHistory(); for (const m of measured.values()) m.stale = true; clearTimeout(refresh); refresh = setTimeout(loadSession, 1200); } else add(e);
 };
 let lost = false;
 events.onerror = () => { lost = true; };

@@ -9,6 +9,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const round = (v, d = 1) => (typeof v === 'number' ? Math.round(v * 10 ** d) / 10 ** d : null);
 const clampPan = (v) => Math.max(-100, Math.min(100, v));
 
+const GUARD = 0.02; // Seconds.
+/** The value of an automation curve at a tick, or undefined if there is none. */
+function curve(points, tick) {
+  const next = points.findIndex((p) => p.tick >= tick);
+  if (next <= 0) return (points[0] && next === 0 ? points[0] : points.at(-1))?.value;
+  const a = points[next - 1], b = points[next];
+  return a.value + (b.value - a.value) * ((tick - a.tick) / (b.tick - a.tick));
+}
+
 export class LunaDaw {
   id = 'luna';
   label = 'LUNA';
@@ -98,7 +107,7 @@ export class LunaDaw {
     }));
     return {
       daw: this.label, name: s.name.value, tempo: round(s.transport.tempo.value ?? t.tempoAt(0)), length_s: round(t.seconds(end), 2),
-      markers: (s.markers.sorted ?? []).map((m) => ({ name: m.name.value, sec: round(t.seconds(m.location.value), 2), bar: t.barBeat(m.location.value).bar })),
+      markers: (s.markers.sorted ?? []).map((m, i) => ({ name: m.name.value || `#${i + 1}`, sec: round(t.seconds(m.location.value), 2), bar: t.barBeat(m.location.value).bar })),
       channels,
     };
   }
@@ -295,6 +304,7 @@ export class LunaDaw {
         await control.reload({ children: false, commands: false, flatvalue: true });
         return control.value.value;
       };
+      const now = target.what === 'gain' ? control.real.value : control.value.value;
       const before = control.normalized.value, pts = [];
       if (target.what !== 'gain') control.begin();
       try {
@@ -303,6 +313,14 @@ export class LunaDaw {
         if (target.what !== 'gain') { await control.normalized.set(before); control.end(); }
       }
       await control.automation.load();
+      // A curve goes on level beyond its last points, so the old value is pinned down on both sides: only the span changes.
+      if (pts.length > 1) {
+        const old = control.automation.breakpoints, tick = (sec) => Math.round(s.musical.timeline.tickAtSeconds(sec));
+        const start = tick(Math.max(0, points[0].sec - GUARD)), stop = tick(points.at(-1).sec + GUARD);
+        const left = curve(old, start) ?? now, right = curve(old, stop) ?? now;
+        if (start < pts[0].tick) pts.unshift({ tick: start, value: left });
+        if (stop > pts.at(-1).tick) pts.push({ tick: stop, value: right });
+      }
       await control.automation.insert(pts, { startTick: pts[0].tick, stopTick: pts.at(-1).tick });
     }
     if (c.automationMode.value === 'off') await c.setAutomationMode('read');

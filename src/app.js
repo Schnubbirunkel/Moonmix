@@ -122,6 +122,7 @@ export class App {
       if (s.provider === 'openai') mem.history = (await openai.run({ ...common, text: mem.history ? own : retold, history: mem.history })).history;
       else mem.resume = (await (s.provider === 'gemini' ? gemini : claude).run({ ...common, text: mem.resume ? own : retold, resume: mem.resume })).resume;
     } catch (e) {
+      if (e.history) (this.memory[s.provider] ??= {}).history = e.history;
       this.record(e.message === 'stopped' ? { type: 'stopped' } : { type: 'error', error: e.message });
     } finally {
       await this.toolbox.queue; // Let a tool that is still working finish.
