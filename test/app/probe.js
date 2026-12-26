@@ -52,7 +52,6 @@ assert.ok(daw.alive(), `REAPER did not start the bridge. Windows: ${windows()}`)
 const step = async (name, fn) => { try { const v = await fn(); console.log(`ok ${name}`); return v; } catch (e) { console.log(`NOT OK ${name}: ${e.message}`); process.exitCode = 1; } };
 
 await sleep(3000);
-for (const w of windows()) if (!/Song/.test(w)) try { execFileSync('xdotool', ['windowclose', w.split(' ')[0]]); } catch { /* gone */ }
 await sleep(1000);
 console.log(windows());
 const x = spawn('xterm', [], { stdio: 'ignore' });
