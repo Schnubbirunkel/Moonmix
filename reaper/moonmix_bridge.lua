@@ -434,7 +434,7 @@ function cmd.envs(a)
     local _, chunk = r.GetEnvelopeStateChunk(e, '', false)
     out[#out + 1] = { name = name, mode = mode, pts = pts, vals = vals, chunk = chunk }
   end
-  return { envs = out, auto = r.GetTrackAutomationMode(t), vol = r.GetMediaTrackInfo_Value(t, 'D_VOL'), scale1 = r.ScaleToEnvelopeMode(1, 1), cfg = select(2, r.get_config_var_string('volenvrange')) , cfg2 = select(2, r.get_config_var_string('defvolenvmode')) }
+  return { envs = out, auto = r.GetTrackAutomationMode(t), vol = r.GetMediaTrackInfo_Value(t, 'D_VOL'), scale1 = r.ScaleToEnvelopeMode(1, 1) }
 end
 function cmd.presets(a)
   local t = track(a.id)
