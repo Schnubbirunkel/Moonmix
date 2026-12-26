@@ -158,10 +158,10 @@ async function goTo(index) {
   moving = false; running();
 }
 function redraw() {
+  draw(); // First, because it sets the language.
   const log = $('#log');
   log.replaceChildren();
   state.log.forEach(add);
-  draw();
   if (!state.log.length) { const h = el('div', 'hello'); h.append(el('h2', '', t('hello_title')), el('p', '', t('hello'))); log.append(h); }
 }
 async function send(text) {

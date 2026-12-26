@@ -2,9 +2,9 @@ name: Build
 on:
   push:
     branches: [main]
-    tags: ['v*']
 permissions:
   contents: read
+concurrency: build
 jobs:
   build:
     strategy:
@@ -38,8 +38,8 @@ jobs:
         with: { name: 'screenshots-${{ matrix.name }}', path: screenshots, if-no-files-found: ignore }
       - uses: actions/upload-artifact@v4
         with: { name: 'moonmix-${{ matrix.name }}', path: 'dist/Moonmix-*.*', if-no-files-found: error }
+  # A new version number in package.json, with notes in docs/release, becomes a release.
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -48,5 +48,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { pattern: moonmix-*, path: files, merge-multiple: true }
-      - run: gh release create "$GITHUB_REF_NAME" files/*.dmg files/*.exe --title "Moonmix ${GITHUB_REF_NAME#v}" --notes-file "docs/release/$GITHUB_REF_NAME.md"
+      - name: Publish a new version
+        run: |
+          tag="v$(node -p 'require("./package.json").version')"
+          if gh release view "$tag" >/dev/null 2>&1; then echo "$tag is already released"; exit 0; fi
+          gh release create "$tag" files/*.dmg files/*.exe --target "$GITHUB_SHA" --title "Moonmix ${tag#v}" --notes-file "docs/release/$tag.md"
         env: { GH_TOKEN: '${{ github.token }}' }
