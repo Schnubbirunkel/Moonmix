@@ -120,7 +120,7 @@ async function dictate() {
   if (take?.started) return take.recorder.stop();
   if (take) return;
   if (!state.speech.ready) { drawSpeech(); return $('#speech-dialog').showModal(); }
-  const mine = (take = { chunks: [], loudest: 0 });
+  const mine = (take = { chunks: [] });
   drawSpeech();
   try {
     const wish = { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true };
@@ -131,13 +131,13 @@ async function dictate() {
     }
     api('POST', 'speech-warm').catch(() => {});
     mine.name = stream.getAudioTracks()[0].label;
-    const context = new AudioContext(), meter = context.createAnalyser(), wave = new Float32Array(meter.fftSize);
+    // Only for the level on the button. Without an output it stays clear of the interface the DAW is using.
+    const context = new AudioContext({ sinkId: { type: 'none' } }), meter = context.createAnalyser(), wave = new Float32Array(meter.fftSize);
     context.createMediaStreamSource(stream).connect(meter);
     const recorder = (mine.recorder = new MediaRecorder(stream));
     const clock = setInterval(() => {
       meter.getFloatTimeDomainData(wave);
       const peak = wave.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
-      mine.loudest = Math.max(mine.loudest, peak);
       $('#mic').style.setProperty('--level', Math.min(1, Math.sqrt(peak)).toFixed(2));
       drawSpeech();
       if (Date.now() - mine.started > LONGEST * 1000) recorder.stop();
@@ -158,9 +158,9 @@ async function recognise(mine) {
   drawSpeech();
   try {
     if (mine.dropped) return;
-    if (mine.loudest < SILENT) throw new Error(fill('mic_silent', { n: mine.name }));
-    const audio = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await new Blob(mine.chunks).arrayBuffer());
-    const { text } = await api('POST', 'speech', new Blob([audio.getChannelData(0)]));
+    const audio = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await new Blob(mine.chunks).arrayBuffer()), samples = audio.getChannelData(0);
+    if (samples.every((v) => Math.abs(v) < SILENT)) throw new Error(fill('mic_silent', { n: mine.name }));
+    const { text } = await api('POST', 'speech', new Blob([samples]));
     if (!text) throw new Error(t('mic_nothing'));
     // At the cursor, so that several takes and typing go together.
     const box = $('#text'), before = box.value.slice(0, box.selectionStart), after = box.value.slice(box.selectionEnd);
