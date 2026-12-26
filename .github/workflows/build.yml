@@ -14,7 +14,7 @@ jobs:
         include:
           - { os: macos-latest, args: --mac, program: dist/mac-universal/Moonmix.app/Contents/MacOS/Moonmix, name: mac-arm, ext: dmg }
           # The same again on the other kind of Mac: whichever gets a computer first is published.
-          - { os: macos-26-intel, args: --mac, program: dist/mac-universal/Moonmix.app/Contents/MacOS/Moonmix, name: mac-intel, ext: dmg }
+          - { os: macos-15-intel, args: --mac, program: dist/mac-universal/Moonmix.app/Contents/MacOS/Moonmix, name: mac-intel, ext: dmg }
           - { os: windows-latest, args: --win, program: dist/win-unpacked/Moonmix.exe, name: windows, ext: exe }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
