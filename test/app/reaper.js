@@ -33,7 +33,7 @@ local function look()
   local t = reaper.GetSelectedTrack2(0, 0, true)
   local _, name = '', '' if t then _, name = reaper.GetTrackName(t) end
   local source = reaper.GetMediaItemTake_Source(reaper.GetActiveTake(reaper.GetTrackMediaItem(reaper.GetTrack(0, 0), 0)))
-  local o = io.open('/tmp/length.txt', 'w') o:write(reaper.GetMediaSourceLength(source)) o:close()
+  local o = io.open('/tmp/length.txt', 'w') o:write((reaper.GetMediaSourceLength(source))) o:close()
   s:write(reaper.CountSelectedTracks2(0, true) .. ' ' .. name) s:close()
   reaper.defer(look)
 end

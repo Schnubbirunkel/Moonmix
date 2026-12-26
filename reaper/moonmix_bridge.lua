@@ -427,7 +427,7 @@ function cmd.render(a)
     r.GetSetProjectInfo_String(0, 'RENDER_PATTERN', pattern, true)
     r.GetSetProjectInfo_String(0, 'RENDER_FORMAT', 'ZXZhdyAAAA==', true) -- 32-bit float WAV
     r.GetSetProjectInfo_String(0, 'RENDER_FORMAT2', '', true)
-    mediaOnline()
+
     r.Main_OnCommand(42230, 0) -- Render with the current settings, close the window by itself
   end
   local ok, err = pcall(function()
