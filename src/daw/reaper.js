@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const BRIDGE = new URL('../../reaper/moonmix_bridge.lua', import.meta.url);
-const PROTOCOL = 6; // As in moonmix_bridge.lua.
+const PROTOCOL = 8; // As in moonmix_bridge.lua.
 const START = '-- Moonmix start', END = '-- Moonmix end';
 
 export function defaultReaperDir() {
@@ -30,6 +30,7 @@ export function installBridge(reaperDir) {
 export class ReaperDaw {
   id = 'reaper';
   label = 'REAPER';
+  pathIsId = true; // So a project saved under a new name looks like another one at first.
   constructor({ reaperDir = defaultReaperDir() } = {}) { this.dir = join(reaperDir, 'Scripts', 'Moonmix'); this.queue = Promise.resolve(); this.n = Date.now(); }
 
   alive() { try { return Date.now() - statSync(join(this.dir, 'alive.txt')).mtimeMs < 5000; } catch { return false; } }
@@ -61,7 +62,8 @@ export class ReaperDaw {
   close() {}
   async status() {
     const s = await this.call('status', {}, 5000);
-    if (s.protocol === PROTOCOL) return s;
+    // The id is new with every start of REAPER, as its undo history is. The path of the project stays.
+    if (s.protocol === PROTOCOL) return { ...s, song: s.id.replace(/^\d+/, '') || undefined };
     // An older bridge is still running: put the new one in place for the next start.
     writeFileSync(join(this.dir, 'moonmix_bridge.lua'), readFileSync(BRIDGE));
     throw new Error('REAPER must be restarted once: the bridge was updated.');
@@ -69,7 +71,7 @@ export class ReaperDaw {
   async overview() {
     const o = await this.call('overview'), r = (v, d = 1) => (typeof v === 'number' ? Math.round(v * 10 ** d) / 10 ** d : v);
     o.tempo = r(o.tempo); o.length_s = r(o.length_s, 2);
-    for (const m of o.markers) m.sec = r(m.sec, 2);
+    for (const m of o.markers) { m.sec = r(m.sec, 2); if (m.end_sec !== undefined) m.end_sec = r(m.end_sec, 2); }
     for (const c of o.channels) { c.gain_db = r(c.gain_db); c.pan = r(c.pan, 0); c.width = r(c.width, 0); for (const s of c.sends) s.gain_db = r(s.gain_db); }
     return o;
   }

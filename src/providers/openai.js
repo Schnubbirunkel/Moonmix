@@ -62,10 +62,24 @@ export function trim(messages, limit) {
   }
 }
 
-export async function run({ text, settings, toolbox, history = [], signal, onText }) {
+/** After an answer broke off: what was said and done until then, in a form every server accepts. */
+export function complete(messages) {
+  const out = [...messages], blank = (m) => m.role === 'assistant' && !m.content && !m.tool_calls;
+  while (out.length > 1 && (out.at(-1).role === 'user' || blank(out.at(-1)))) out.pop();
+  // Every tool call needs an answer.
+  const last = out.findLastIndex((m) => m.tool_calls), answered = out.slice(last + 1).map((m) => m.tool_call_id);
+  if (last >= 0) out.push(...out[last].tool_calls.filter((c) => !answered.includes(c.id)).map((c) => ({ role: 'tool', tool_call_id: c.id, content: 'Error: stopped before it was done' })));
+  return out;
+}
+/** Talks with the model until it has nothing more to do. If that fails, the error carries the `history` up to there. */
+export async function run({ text, history = [], ...rest }) {
+  const messages = [{ role: 'system', content: SYSTEM }, ...history.filter((m) => m.role !== 'system'), { role: 'user', content: text }];
+  try { await talk(messages, rest); } catch (e) { throw Object.assign(e, { history: complete(messages) }); }
+  return { history: messages };
+}
+async function talk(messages, { settings, toolbox, signal, onText }) {
   if (!settings.openaiModel) throw new Error('openai_model');
   const url = `${base(settings)}/chat/completions`;
-  const messages = [{ role: 'system', content: SYSTEM }, ...history.filter((m) => m.role !== 'system'), { role: 'user', content: text }];
   const tools = toolbox.list().map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } }));
   const limit = Math.max(16, Number(settings.openaiContext) || 64) * 1000 * 3 - JSON.stringify(tools).length;
   let last, repeats = 0;
@@ -85,7 +99,7 @@ export async function run({ text, settings, toolbox, history = [], signal, onTex
     if (said) onText(said, true);
     if (!calls.length) {
       if (!said) throw new Error('openai_empty');
-      return { history: messages };
+      return;
     }
     for (const c of calls) {
       let content;

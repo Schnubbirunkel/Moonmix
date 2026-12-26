@@ -13,12 +13,18 @@ export class History {
   /** Forget what is known about the DAW's state: the user may have worked in it. */
   release() { this.ready = false; }
 
+  /** Does the DAW still show one of the states we just had, though the song has a new name? */
+  async same(daw) {
+    if (!daw.pathIsId || this.daw !== daw || !this.points.length) return false;
+    return (await daw.locate(this.tokens, this.pos)).current !== undefined;
+  }
+
   /** Line up with what the DAW shows now, including edits the user made by hand. */
   async begin(daw) {
     if (this.ready && this.daw === daw) return;
     const { id, session } = await daw.status(), key = `${daw.id}:${id ?? session}`;
     if (this.key !== key) {
-      const kept = this.load(key);
+      const kept = this.load(key) ?? (await this.same(daw) ? { key, points: this.points, pos: this.pos } : null);
       Object.assign(this, kept?.key === key && Array.isArray(kept.points) ? { points: kept.points, pos: kept.pos } : { points: [], pos: 0 }, { key });
     }
     this.off = false; // Showing something between two known states, after undo in the DAW?

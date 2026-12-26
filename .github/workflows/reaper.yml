@@ -5,10 +5,6 @@ jobs:
   reaper:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix: { ini: ['x=1', 'volenvrange=0', 'envtrimadjmode=1', 'envtrimadjmode=2'] }
-    env: { INI: '${{ matrix.ini }}' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

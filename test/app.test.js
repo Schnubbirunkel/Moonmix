@@ -12,7 +12,10 @@ import { History } from '../src/history.js';
 import { openInTerminal } from '../src/providers/cli.js';
 import * as gemini from '../src/providers/gemini.js';
 import { match } from '../src/presets.js';
-import { textCalls, trim } from '../src/providers/openai.js';
+import { complete, textCalls, trim } from '../src/providers/openai.js';
+import * as claude from '../src/providers/claude.js';
+import { transcript } from '../src/chats.js';
+import { sections } from '../src/tools.js';
 import { writeWav } from '../src/wav.js';
 
 const temp = () => mkdtempSync(join(tmpdir(), 'mm-test-'));
@@ -346,4 +349,79 @@ test('text tool calls and context trimming', () => {
   for (let i = 0; i < 20; i++) m.push({ role: 'user', content: `q${i}` }, { role: 'assistant', content: '', tool_calls: [{ id: `${i}` }] }, { role: 'tool', tool_call_id: `${i}`, content: 'x'.repeat(5000) });
   trim(m, 9000);
   assert.ok(JSON.stringify(m).length < 9100); assert.equal(m[0].role, 'system'); assert.equal(m[1].role, 'user'); assert.equal(m.at(-1).content.length, 5000);
+});
+
+test('a conversation belongs to its song and goes on after a restart', async () => {
+  const ok = (content) => ({ role: 'assistant', content });
+  const srv = await fakeServer([ok('Merke ich mir.'), ok('Neuer Song.'), ok('Ja, der Refrain.'), ok('Weiter.'), ok('Neu.')]);
+  const { app, api, chat, store } = await start({ provider: 'openai', openaiUrl: srv.url, openaiModel: 'm' }), daw = app.daws.luna;
+  const status = daw.status.bind(daw), song = (id) => { daw.status = async () => ({ session: id, id }); };
+  const texts = (a) => a.log.filter((e) => e.text).map((e) => e.text), sent = (i) => srv.seen[i].body.messages.map((m) => m.content);
+  song('raven');
+  await chat('Automation nur im Refrain');
+  song('other');
+  await chat('Hallo'); // The other song was opened without Moonmix noticing.
+  assert.deepEqual(texts(app), ['Hallo', 'Neuer Song.']);
+  assert.equal(sent(1).length, 2, 'nothing of the first song');
+  await app.close();
+  const again = await new App({ store, port: 0, daws: { luna: daw } }).listen(), talk = async (text) => { await again.chat(text); };
+  assert.deepEqual(texts(again), ['Hallo', 'Neuer Song.'], 'there before the DAW is');
+  song('raven');
+  await again.openSong(daw);
+  assert.deepEqual(texts(again), ['Automation nur im Refrain', 'Merke ich mir.']);
+  await talk('Weißt du noch?');
+  assert.ok(sent(2).includes('Automation nur im Refrain') && sent(2).includes('Merke ich mir.'));
+  assert.match(sent(2).at(-1), /Time has passed/);
+  // An AI that was not there hears what was said.
+  again.memory = {};
+  await talk('Und jetzt?');
+  assert.match(sent(3).at(-1), /User: Automation nur im Refrain\nYou: Merke ich mir\.[^]*Und jetzt\?$/);
+  // Saved under a new name it is the same song.
+  song('raven 2'); daw.pathIsId = true;
+  await again.openSong(daw);
+  assert.equal(texts(again).length, 6);
+  assert.ok(again.chats.get('luna:raven') && again.chats.get('luna:raven 2'));
+  again.newChat();
+  assert.equal(again.chats.get('luna:raven 2'), null);
+  await talk('Von vorn');
+  assert.equal(sent(4).at(-1), 'Von vorn');
+  daw.status = status;
+  srv.close(); await again.close();
+});
+
+test('Claude: a conversation it has forgotten is told again', { skip: process.platform === 'win32' }, async () => {
+  const dir = temp(), bin = join(dir, 'claude');
+  writeFileSync(bin, `#!/bin/sh\nin=$(cat)\ncase "$*" in *--resume*) echo '{"type":"result","subtype":"error","is_error":true,"errors":["No conversation found with session ID"]}';; *) printf '{"type":"result","subtype":"success","session_id":"new","result":"%s"}\\n' "$in"; echo "$in" > '${dir}/heard';; esac\n`);
+  chmodSync(bin, 0o755);
+  const r = await claude.run({ text: 'weiter', retold: 'alles, dann weiter', settings: { claudePath: bin }, dir, mcpUrl: 'x', resume: 'old', onText() {} });
+  assert.equal(r.resume, 'new');
+  assert.equal(readFileSync(join(dir, 'heard'), 'utf8').trim(), 'alles, dann weiter');
+});
+
+test('a long conversation is retold from its newest part, and markers know where their part ends', () => {
+  const log = Array.from({ length: 100 }, (_, i) => ({ type: 'user', text: `Nummer ${i}` }));
+  const t = transcript(log, 100);
+  assert.ok(t.length <= 100 && t.endsWith('Nummer 99') && !t.includes('Nummer 1\n'));
+  assert.deepEqual(sections({ length_s: 30, markers: [{ name: 'A', sec: 0 }, { name: 'R', sec: 5, end_sec: 9, region: true }, { name: 'B', sec: 12 }] }).map((m) => m.end_sec), [12, 9, 30]);
+});
+
+test('an answer that broke off is not forgotten, and stays readable for the server', () => {
+  const calls = [{ id: 'a' }, { id: 'b' }], sys = { role: 'system', content: 's' }, u = { role: 'user', content: 'u' }, asks = { role: 'assistant', content: '', tool_calls: calls }, a = { role: 'tool', tool_call_id: 'a', content: '1' };
+  assert.deepEqual(complete([sys, u]), [sys]);
+  assert.deepEqual(complete([sys, u, asks, a, { role: 'assistant', content: '' }]).slice(0, 4), [sys, u, asks, a]);
+  assert.deepEqual(complete([sys, u, asks, a, { role: 'tool', tool_call_id: 'b', content: '2' }, u, asks, a]).at(-1).tool_call_id, 'b');
+  assert.equal(complete([sys, u, asks, a, u]).length, 5);
+});
+
+test('LUNA: automation changes only its span, and times of a part are those of the song', async () => {
+  const { app } = await start(), daw = app.daws.luna, box = app.toolbox;
+  const points = async () => { const { controls: [c] } = await daw.automated('t5', { what: 'gain' }); await c.automation.load(); return c.automation.breakpoints.map((b) => b.value); };
+  await box.call('write_automation', { channel: 't5', target: 'gain', points: [{ sec: 4, value: -3 }, { sec: 8, value: -3 }] });
+  assert.deepEqual(await points(), [-8, -3, -3, -8]);
+  await box.call('write_automation', { channel: 't5', target: 'gain', points: [{ sec: 5, value: 0 }, { sec: 6, value: 0 }] });
+  assert.deepEqual(await points(), [-8, -3, -3, 0, 0, -3, -3, -8]);
+  await assert.rejects(box.call('write_automation', { channel: 't5', target: 'pan', points: [{ sec: 5, value: 200 }] }), /between -100 and 100/);
+  const m = await box.call('measure', { channels: ['t5'], start_sec: 4, end_sec: 8, timeline: true });
+  assert.equal(Object.values(m.loudness_over_time)[0][0].sec, 4);
+  await app.close();
 });

@@ -9,7 +9,9 @@ import './fake-ai.js';
 
 const [program, out = 'screenshots'] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
-const app = await _electron.launch({ executablePath: program, args: ['--demo', '--lang=de'], timeout: 90_000 });
+const app = await _electron.launch({ executablePath: program, args: ['--demo', '--lang=de', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${fileURLToPath(new URL('diktat.wav', import.meta.url))}`,
+  // On the Mac the sound part of Chromium may not read files, so the stand-in microphone would stay silent.
+  ...(process.platform === 'darwin' ? ['--disable-features=AudioServiceSandbox'] : [])], timeout: 90_000 });
 const page = await app.firstWindow({ timeout: 90_000 }), problems = [];
 page.on('pageerror', (e) => problems.push(e.message));
 page.setDefaultTimeout(60_000);
@@ -73,6 +75,32 @@ await page.press('#preset-name', 'Enter');
 await page.click('#use-preset:not([disabled])');
 await page.click('#use-go:not([disabled])');
 await page.waitForSelector('text=Das Preset ist drauf');
+// Dictating, with a recording in place of the microphone. The real model is downloaded for it.
+if (process.platform === 'darwin') await app.evaluate(({ systemPreferences }) => { systemPreferences.askForMediaAccess = async () => true; });
+await page.click('#mic');
+await page.click('#speech-load');
+await page.waitForSelector('#speech-progress:not([hidden])');
+await page.screenshot({ path: join(out, 'diktieren-laden.png') });
+await page.waitForFunction(() => /Fertig/.test(document.querySelector('#speech-note').textContent) || document.querySelector('#speech-note.bad'), undefined, { timeout: 600_000 });
+await page.click('#speech-later');
+await page.fill('#text', 'Bitte:');
+await page.click('#mic');
+await page.waitForSelector('#mic.live');
+await page.waitForTimeout(6500); // One second of silence, then the sentence.
+await page.screenshot({ path: join(out, 'diktieren.png') });
+await page.click('#mic');
+await page.waitForFunction(() => document.querySelector('#text').value !== 'Bitte:' || document.querySelector('#log .error'), undefined, { timeout: 120_000 });
+assert.deepEqual(await page.locator('#log .error').allInnerTexts(), []);
+assert.match(await page.inputValue('#text'), /^Bitte: Mach die Stimme etwas lauter und die Gitarren leiser/);
+await page.click('#mic');
+await page.click('#mic-drop');
+await page.waitForSelector('#mic-drop', { state: 'hidden' });
+await page.click('#open-settings');
+await page.waitForFunction(() => document.querySelector('#mic-device').options.length > 1);
+await page.click('#speech-remove');
+await page.waitForSelector('#speech-remove', { state: 'hidden' });
+await page.click('#settings .quiet[value=cancel]');
+await page.fill('#text', '');
 await page.click('#lang');
 await page.waitForSelector('html[lang=en]');
 await page.waitForTimeout(1500);

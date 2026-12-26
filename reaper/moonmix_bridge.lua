@@ -121,6 +121,7 @@ local function parse(text)
   local s = tostring(text):lower():gsub('−', '-'):gsub('^%s+', '')
   if s:find('^%-%s*inf') or s:find('^%-∞') then return -1e6 end
   if s:find('^%+?inf') then return 1e6 end
+  if s:find('^%d+%s*/%s*%d') then return nil end -- A note length such as 1/8 is a name, not a number.
   local side, n = s:match('^([lr])%s*(%d+%.?%d*)$')
   if side then return (side == 'l' and -1 or 1) * tonumber(n) end
   local num, unit = s:match('^([+-]?%s*%d*[.,]?%d+)%s*(%a*)')
@@ -148,7 +149,7 @@ local function seek(target, probe)
     if p.v and (not best or math.abs(p.v - want) < math.abs(best.v - want)) then best = p end
     return p
   end
-  local function close() return best and math.abs(best.v - want) <= math.max(0.05, math.abs(want) * 0.01) end
+  local function close() return best and math.abs(best.v - want) <= math.max(math.abs(want) < 1 and 0.01 or 0.05, math.abs(want) * 0.01) end
   local function between(a, b) return a.v and b.v and (a.v - want) * (b.v - want) <= 0 end
   local function bisect(a, b)
     for _ = 1, 16 do
@@ -223,7 +224,7 @@ end
 local cmd = {}
 function cmd.status()
   local _, path = r.EnumProjects(-1)
-  return { session = (path or ''):match('([^/\\]+)%.[rR][pP][pP]$') or 'Untitled', id = RUN .. (path or ''), version = r.GetAppVersion(), protocol = 6 }
+  return { session = (path or ''):match('([^/\\]+)%.[rR][pP][pP]$') or 'Untitled', id = RUN .. (path or ''), version = r.GetAppVersion(), protocol = 8 }
 end
 function cmd.overview()
   local out = { channels = array(), markers = array(), tempo = r.Master_GetTempo(), length_s = r.GetProjectLength(0), name = cmd.status().session, daw = 'REAPER' }
@@ -262,10 +263,10 @@ function cmd.overview()
   add(r.GetMasterTrack(0), 'master')
   local i = 0
   while true do
-    local ok, region, pos, _, name = r.EnumProjectMarkers(i)
+    local ok, region, pos, stop, name, number = r.EnumProjectMarkers(i)
     if ok == 0 then break end
     local _, measure = r.TimeMap2_timeToBeats(0, pos)
-    out.markers[#out.markers + 1] = { name = name, sec = pos, bar = math.floor(measure) + 1, region = region or nil }
+    out.markers[#out.markers + 1] = { name = name ~= '' and name or '#' .. number, sec = pos, bar = math.floor(measure) + 1, region = region or nil, end_sec = region and stop or nil }
     i = i + 1
   end
   return out
@@ -300,12 +301,19 @@ end
 function cmd.routeOutput(a)
   return edit('Output', function()
     local t = track(a.id)
-    if a.bus == 'master' then r.SetMediaTrackInfo_Value(t, 'B_MAINSEND', 1) return true end
-    local dest = track(a.bus)
+    local dest = a.bus ~= 'master' and track(a.bus) or nil
     if dest == t then error('A track cannot feed itself') end
+    -- The send that was the output until now goes, or the track would be heard twice.
+    for i = r.GetTrackNumSends(t, 0) - 1, 0, -1 do
+      local _, mark = r.GetSetTrackSendInfo_String(t, 0, i, 'P_EXT:moonmix_output', '', false)
+      if mark == '1' and r.GetTrackSendInfo_Value(t, 0, i, 'P_DESTTRACK') ~= dest then r.RemoveTrackSend(t, 0, i) end
+    end
+    if not dest then r.SetMediaTrackInfo_Value(t, 'B_MAINSEND', 1) return true end
     local i = sendTo(t, dest) or r.CreateTrackSend(t, dest)
     r.SetTrackSendInfo_Value(t, 0, i, 'D_VOL', 1)
     r.SetTrackSendInfo_Value(t, 0, i, 'I_SENDMODE', 0)
+    r.SetTrackSendInfo_Value(t, 0, i, 'B_MUTE', 0)
+    r.GetSetTrackSendInfo_String(t, 0, i, 'P_EXT:moonmix_output', '1', true)
     r.SetMediaTrackInfo_Value(t, 'B_MAINSEND', 0)
     return true
   end)
@@ -460,6 +468,9 @@ function cmd.writeAutomation(a)
     local fader = what == 'gain' and db(r.GetMediaTrackInfo_Value(t, 'D_VOL')) or what == 'pan' and r.GetMediaTrackInfo_Value(t, 'D_PAN') * 100 or 0
     if what == 'gain' and fader <= -150 then error('The fader is all the way down. Set its level first', 0) end
     local env = envelope(t, a.target)
+    -- Plug-in parameters come as 0 to 1, but some count in units of their own.
+    local low, high = 0, 1
+    if what == 'param' then local _, l, h = r.TrackFX_GetParam(t, fxIndex(t, a.target.slot), tonumber(a.target.param)) if h > l then low, high = l, h end end
     local _, before = r.GetEnvelopeStateChunk(env, '', false)
     -- A bypassed envelope would do nothing.
     r.SetEnvelopeStateChunk(env, (before:gsub('\nACT %d', '\nACT 1', 1)), false)
@@ -474,7 +485,8 @@ function cmd.writeAutomation(a)
     for i, p in ipairs(a.points) do
       local v = p.value
       if what == 'gain' then v = v <= -144 and 0 or amp(v - fader)
-      elseif what == 'pan' then v = (fader - v) / 100 end
+      elseif what == 'pan' then v = (fader - v) / 100
+      else v = low + v * (high - low) end
       want[i] = v
       r.InsertEnvelopePoint(env, p.sec, what == 'gain' and r.ScaleToEnvelopeMode(mode, v) or v, 0, 0, false, true)
     end
@@ -488,7 +500,7 @@ function cmd.writeAutomation(a)
         if what == 'gain' then
           got = r.ScaleFromEnvelopeMode(mode, got)
           ok = math.abs(math.max(db(got), -90) - math.max(db(want[i]), -90)) < 0.5
-        else ok = math.abs(got - want[i]) < 0.01 end
+        else ok = math.abs(got - want[i]) < 0.01 * (high - low) end
         if not ok then
           r.SetEnvelopeStateChunk(env, before, false)
           if what == 'gain' then error(string.format('REAPER would play %.1f dB instead of %.1f dB at %.2f s, so nothing was written', db(got) + fader, p.value, p.sec), 0) end
@@ -503,7 +515,11 @@ function cmd.clearAutomation(a)
   return edit(a.label, function()
     local t, target = track(a.id), a.target
     local env = envelope(t, target)
-    if target.what == 'param' then r.DeleteEnvelopePointRange(env, -1, r.GetProjectLength(0) + 3600)
+    if target.what == 'param' then
+      -- The control stays where it was before the first automated part.
+      local base = envelopeAt(env, 0)
+      r.DeleteEnvelopePointRange(env, -1, r.GetProjectLength(0) + 3600)
+      if r.CountEnvelopePoints(env) > 0 then r.SetEnvelopePoint(env, 0, 0, base, 0, 0, false, false) else r.InsertEnvelopePoint(env, 0, base, 0, 0, false, false) end
     else neutral(env, target) end
     return true
   end)

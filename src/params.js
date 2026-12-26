@@ -7,7 +7,8 @@ export function parseDisplay(text) {
   if (/^\+?\s*(inf|∞)/.test(s)) return 1e6;
   const pan = /^(l|r)\s*(\d+(?:\.\d+)?)$/.exec(s);
   if (pan) return (pan[1] === 'l' ? -1 : 1) * Number(pan[2]);
-  const m = /^([+-]?\s*\d*[.,]?\d+)\s*(khz|hz|ms|sec|s|k|us|µs)?(?![a-z])/.exec(s);
+  if (/^\d+\s*\/\s*\d/.test(s)) return null; // A note length such as 1/8 is a name, not a number.
+  const m = /^([+-]?\s*\d*[.,]?\d+)\s*([a-zµ]*)/.exec(s);
   if (!m) return null;
   const n = Number(m[1].replace(/\s/g, '').replace(',', '.'));
   return Number.isFinite(n) ? n * (SCALE[m[2]] ?? 1) : null;
@@ -32,7 +33,7 @@ export async function seekDisplay(target, probe) {
     return { normalized: null, display: last, exact: false };
   }
   const at = async (n) => { const display = await probe(n); return { n, display, v: parseDisplay(display) }; };
-  const close = (p) => p.v !== null && Math.abs(p.v - want) <= Math.max(0.05, Math.abs(want) * 0.01);
+  const close = (p) => p.v !== null && Math.abs(p.v - want) <= Math.max(Math.abs(want) < 1 ? 0.01 : 0.05, Math.abs(want) * 0.01);
   let lo = await at(0), hi = await at(1), best;
   const keep = (p) => { if (p.v !== null && (!best || Math.abs(p.v - want) < Math.abs(best.v - want))) best = p; return p; };
   keep(lo); keep(hi);
