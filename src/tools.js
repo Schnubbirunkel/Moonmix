@@ -21,7 +21,7 @@ const row = (name, m) => (m.error ? [name, `error: ${m.error}`] : m.silent ? [na
 const LEGEND = 'Bands are dB relative to the channel\'s own total: sub 20-60 Hz, bass 60-120, upper_bass 120-250, low_mid 250-500, mid 500-1k, high_mid 1-2.5k, presence 2.5-5k, sibilance 5-9k, air 9-20k. active_% = share of the time the channel plays.';
 
 const TOOLS = [
-  ['get_session', 'Read the open session: tempo, length, markers, every track, bus, folder and the master with level, pan, inserts, sends and routing. Call this first.', obj({}), false],
+  ['get_session', 'Read the open session: tempo, length, markers and regions with their start (sec, bar) and end (end_sec), every track, bus, folder and the master with level, pan, inserts, sends and routing. Call this first.', obj({}), false],
   ['measure', `Render channels offline as they are now and measure loudness, peaks, dynamics, stereo and frequency balance. Takes a while: ask for what you need in one call. ${LEGEND}`, obj({
     channels: list(CH, 'Channels to measure. Leave out for all channels and the master'), ...RANGE,
     point: { type: 'string', enum: ['post_pan', 'post_effects', 'pre_effects'], description: 'post_pan (default): after inserts and fader. The others work in LUNA only' },
@@ -57,6 +57,14 @@ const TOOLS = [
   ['undo', 'Take back your last change.', obj({}), true],
   ['export_master', 'Render the master to a WAV file in the user\'s Music/Moonmix folder. Only when the user asks for a file.', obj({ name: S('File name without extension'), bits: { type: 'integer', enum: [16, 24, 32], description: '24 is the default; 32 is float' } }, ['name']), false],
 ].map(([name, description, inputSchema, writes]) => ({ name, description, inputSchema, writes }));
+
+/** Markers with the time where their part of the song ends: a region says so itself, a marker goes on to the next marker. */
+export function sections({ markers = [], length_s }) {
+  return markers.map((m) => {
+    const next = Math.min(...markers.filter((x) => !x.region && x.sec > m.sec).map((x) => x.sec));
+    return { ...m, end_sec: m.end_sec ?? (Number.isFinite(next) ? next : Math.max(length_s, m.sec)) };
+  });
+}
 
 const clean = (v) => (Array.isArray(v) ? v.map(clean) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null && x !== undefined && !(Array.isArray(x) && !x.length)).map(([k, x]) => [k, clean(x)])) : v);
 
@@ -169,7 +177,7 @@ export class Toolbox {
     return hit;
   }
 
-  async get_session(daw) { return this.session(daw, true); }
+  async get_session(daw) { const s = await this.session(daw, true); return { ...s, markers: sections(s) }; }
   async measure(daw, a) {
     const { channels } = await this.session(daw, true);
     const chosen = a.channels?.length ? await Promise.all(a.channels.map((c) => this.find(daw, c))) : channels.filter((c) => !c.mute);

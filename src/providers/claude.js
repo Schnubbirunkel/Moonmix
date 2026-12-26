@@ -6,7 +6,7 @@ import { findProgram, runJsonLines } from './cli.js';
 
 export const find = (s) => findProgram('claude', s.claudePath);
 
-export async function run({ text, settings, dir, mcpUrl, resume, signal, onText }) {
+export async function run({ text, retold = text, settings, dir, mcpUrl, resume, signal, onText }) {
   const program = find(settings);
   if (!program) throw new Error('claude_missing');
   const mcp = join(dir, 'claude-mcp.json'), system = join(dir, 'system.txt');
@@ -32,7 +32,7 @@ export async function run({ text, settings, dir, mcpUrl, resume, signal, onText 
   });
   if (!result || result.is_error || result.subtype !== 'success') {
     const why = result?.result || result?.errors?.join('; ') || err || `Claude Code ended with code ${code}`;
-    if (resume && /no conversation found/i.test(why)) return run({ text, settings, dir, mcpUrl, signal, onText });
+    if (resume && /no conversation found/i.test(why)) return run({ text: retold, settings, dir, mcpUrl, signal, onText });
     throw new Error(/not logged in|\/login|authentication/i.test(why) ? 'claude_login' : why);
   }
   return { resume: session };

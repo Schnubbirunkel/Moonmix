@@ -63,6 +63,8 @@ If one of these programs is missing, the settings show the command to install it
 
 - **Work on a copy of your session at first.** Moonmix is new, and the LUNA SDK is still beta.
 - The steps live in the DAW's undo history. REAPER forgets it when the project is closed, and Moonmix then starts afresh. Save important stages as sessions of their own.
+- Every song has its own conversation. It is kept after closing, until you click "New conversation", and is stored unencrypted in your user folder.
+- Set markers in the DAW (in REAPER regions too) such as "Verse" or "Chorus". The AI then knows the times, and you just say "chorus louder".
 - Moonmix sends the AI measurements, track names, plug-in names and control values. Your audio stays on the computer.
 - The AI cannot hear. It judges by measurements; your ears decide.
 - Settings and an API key, if any, are stored unencrypted in your user folder.

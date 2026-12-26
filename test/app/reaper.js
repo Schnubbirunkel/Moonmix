@@ -8,13 +8,14 @@ import { ReaperDaw, defaultReaperDir, installBridge } from '../../src/daw/reaper
 import { History } from '../../src/history.js';
 import { apply, capture, match } from '../../src/presets.js';
 import { measureFiles } from '../../src/measure.js';
+import { sections } from '../../src/tools.js';
 import { writeWav } from '../../src/wav.js';
 
 const dir = resolve(process.argv[2]), work = mkdtempSync(join(tmpdir(), 'mm-reaper-')), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tone = (hz, amp) => { const x = Float32Array.from({ length: 48000 * 6 }, (_, i) => Math.sin(2 * Math.PI * hz * i / 48000) * amp); return [x, x]; };
 const track = (name, file) => `  <TRACK\n    NAME ${name}\n    <ITEM\n      POSITION 0\n      LENGTH 6\n      <SOURCE WAVE\n        FILE "${file}"\n      >\n    >\n  >\n`;
 for (const [n, hz, a] of [['a', 200, 0.3], ['b', 2000, 0.1]]) writeFileSync(join(work, `${n}.wav`), writeWav(tone(hz, a), 48000));
-writeFileSync(join(work, 'Song.rpp'), `<REAPER_PROJECT 0.1 "7.0" 1\n  SAMPLERATE 48000 0 0\n  TEMPO 120 4 4\n${track('Bass', join(work, 'a.wav'))}${track('Vocal', join(work, 'b.wav'))}>\n`);
+writeFileSync(join(work, 'Song.rpp'), `<REAPER_PROJECT 0.1 "7.0" 1\n  SAMPLERATE 48000 0 0\n  TEMPO 120 4 4\n  MARKER 1 0 Strophe 0\n  MARKER 2 2 Refrain 1\n  MARKER 2 4 "" 1\n  MARKER 3 5 "" 0\n${track('Bass', join(work, 'a.wav'))}${track('Vocal', join(work, 'b.wav'))}>\n`);
 assert.ok(process.env.CI, 'This sets up REAPER in the home folder, so it runs only on the build servers.');
 const config = defaultReaperDir();
 mkdirSync(config, { recursive: true });
@@ -62,6 +63,8 @@ await step('media go offline in the background', offline);
 await step('status', async () => console.log(await daw.status()));
 const first = await step('overview', () => daw.overview()), ids = first.channels.map((c) => c.id), [bass, vocal] = ids;
 assert.deepEqual(first.channels.map((c) => c.name), ['Bass', 'Vocal', 'MASTER']);
+await step('markers and regions', async () => assert.deepEqual(sections(first).map((m) => [m.name, m.sec, m.end_sec, m.bar, m.region]), [['Strophe', 0, 5, 1, undefined], ['Refrain', 2, 4, 2, true], ['#3', 5, 6, 3, undefined]]));
+await step('the project keeps its key', async () => assert.equal((await daw.status()).song, join(work, 'Song.rpp')));
 let n = 0;
 const loud = async (which = ids) => {
   const to = join(work, `r${n++}`);

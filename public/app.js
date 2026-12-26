@@ -66,7 +66,7 @@ const num = (v, unit) => (v === null || v === undefined ? '–' : `${v.toLocaleS
 function drawSession() {
   $('#session-name').textContent = session?.name ?? t('no_session');
   $('#keep').hidden = !session;
-  $('#session-info').textContent = session ? `${session.tempo} ${t('bpm')}, ${Math.floor(session.length_s / 60)}:${String(Math.round(session.length_s % 60)).padStart(2, '0')}` : '';
+  $('#session-info').textContent = session ? `${session.tempo} ${t('bpm')}, ${Math.floor(session.length_s / 60)}:${String(Math.round(session.length_s % 60)).padStart(2, '0')}${session.markers?.length ? `, ${session.markers.length} ${t(session.markers.length === 1 ? 'marker' : 'markers')}` : ''}` : '';
   $('#channels').replaceChildren(...(session?.channels ?? []).map((c) => {
     const m = measured.get(c.name), row = el('div', `channel ${c.kind}${c.mute ? ' off' : ''}`);
     row.append(el('b', '', c.name), el('span', 'num', m && !m.silent && !m.error ? `${num(m.lufs_integrated, 'LUFS')}${m.stale ? ` (${t('stale')})` : ''}` : ''));
@@ -394,6 +394,9 @@ async function goTo(index) {
 }
 function redraw() {
   draw(); // First, because it sets the language.
+  drawLog();
+}
+function drawLog() {
   const log = $('#log');
   log.replaceChildren();
   state.log.forEach(add);
@@ -569,7 +572,7 @@ let refresh;
 const events = new EventSource(`/api/events?token=${token}`);
 events.onmessage = ({ data }) => {
   const e = JSON.parse(data);
-  if (e.type === 'presets') { state.presets = e.presets; running(); } else if (e.type === 'speech') { state.speech = e.speech; drawSpeech(); } else if (e.type === 'update') { state.update = e.update; drawUpdate(); } else if (e.type === 'text') { state.log.push(e); onText(e); } else if (e.type === 'running') { state.running = e.running; if (e.history) state.history = e.history; running(); } else if (e.type === 'measured') { for (const r of e.rows) measured.set(r.name, r); drawSession(); } else if (e.type === 'session_changed') { state.history = e.history; drawHistory(); for (const m of measured.values()) m.stale = true; clearTimeout(refresh); refresh = setTimeout(loadSession, 1200); } else add(e);
+  if (e.type === 'chat') { state.log = e.log; drawLog(); } else if (e.type === 'presets') { state.presets = e.presets; running(); } else if (e.type === 'speech') { state.speech = e.speech; drawSpeech(); } else if (e.type === 'update') { state.update = e.update; drawUpdate(); } else if (e.type === 'text') { state.log.push(e); onText(e); } else if (e.type === 'running') { state.running = e.running; if (e.history) state.history = e.history; running(); } else if (e.type === 'measured') { for (const r of e.rows) measured.set(r.name, r); drawSession(); } else if (e.type === 'session_changed') { state.history = e.history; drawHistory(); for (const m of measured.values()) m.stale = true; clearTimeout(refresh); refresh = setTimeout(loadSession, 1200); } else add(e);
 };
 let lost = false;
 events.onerror = () => { lost = true; };

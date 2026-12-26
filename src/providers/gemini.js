@@ -35,7 +35,7 @@ export function isSetUp(mcpUrl, p = paths()) {
   try { return JSON.parse(readFileSync(p.mcp, 'utf8')).mcpServers.moonmix.serverUrl === mcpUrl && JSON.parse(readFileSync(p.settings, 'utf8')).permissions.allow.includes(RULE); } catch { return false; }
 }
 
-export async function run({ text, settings, dir, mcpUrl, resume, signal, onText }) {
+export async function run({ text, retold = text, settings, dir, mcpUrl, resume, signal, onText }) {
   const program = find(settings);
   if (!program) throw new Error('agy_missing');
   if (!isSetUp(mcpUrl)) throw new Error('agy_setup');
@@ -56,6 +56,7 @@ export async function run({ text, settings, dir, mcpUrl, resume, signal, onText 
   });
   if (!result || (result.status && !/success/i.test(result.status)) || result.error) {
     const why = String(result?.error?.message ?? result?.error ?? (err || `agy ended with code ${code}`));
+    if (resume && !shown && /conversation/i.test(why) && /not found|no such|unknown|does not exist/i.test(why)) return run({ text: retold, settings, dir, mcpUrl, signal, onText });
     throw new Error(/sign.?in|log.?in|unauthenticated/i.test(why) ? 'agy_login' : why);
   }
   if (!shown && result.response) onText(result.response, true);

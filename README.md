@@ -63,6 +63,8 @@ Fehlt eins der Programme, zeigen die Einstellungen den Befehl zum Installieren. 
 
 - **Arbeite am Anfang mit einer Kopie deiner Session.** Moonmix ist neu, und das Luna-SDK ist noch Beta.
 - Die Schritte liegen im Undo-Verlauf der DAW. Reaper vergisst ihn beim Schließen des Projekts, dann beginnt auch Moonmix neu. Speichere wichtige Zwischenstände deshalb als eigene Session.
+- Jeder Song hat sein eigenes Gespräch. Es bleibt nach dem Schließen erhalten, bis du „Neues Gespräch“ klickst, und liegt unverschlüsselt in deinem Benutzerordner.
+- Setz in der DAW Marker (in Reaper auch Regionen) wie „Strophe“ oder „Refrain“. Dann kennt die KI die Zeiten und du sagst nur noch „Refrain lauter“.
 - Moonmix schickt der KI Messwerte, Spurnamen, Plugin-Namen und Reglerwerte. Dein Audio bleibt auf dem Computer.
 - Die KI hört nicht. Sie urteilt nach Messwerten, die letzte Entscheidung treffen deine Ohren.
 - Einstellungen und ein eventueller API-Schlüssel liegen unverschlüsselt in deinem Benutzerordner.

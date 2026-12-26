@@ -223,7 +223,7 @@ end
 local cmd = {}
 function cmd.status()
   local _, path = r.EnumProjects(-1)
-  return { session = (path or ''):match('([^/\\]+)%.[rR][pP][pP]$') or 'Untitled', id = RUN .. (path or ''), version = r.GetAppVersion(), protocol = 6 }
+  return { session = (path or ''):match('([^/\\]+)%.[rR][pP][pP]$') or 'Untitled', id = RUN .. (path or ''), version = r.GetAppVersion(), protocol = 7 }
 end
 function cmd.overview()
   local out = { channels = array(), markers = array(), tempo = r.Master_GetTempo(), length_s = r.GetProjectLength(0), name = cmd.status().session, daw = 'REAPER' }
@@ -262,10 +262,10 @@ function cmd.overview()
   add(r.GetMasterTrack(0), 'master')
   local i = 0
   while true do
-    local ok, region, pos, _, name = r.EnumProjectMarkers(i)
+    local ok, region, pos, stop, name, number = r.EnumProjectMarkers(i)
     if ok == 0 then break end
     local _, measure = r.TimeMap2_timeToBeats(0, pos)
-    out.markers[#out.markers + 1] = { name = name, sec = pos, bar = math.floor(measure) + 1, region = region or nil }
+    out.markers[#out.markers + 1] = { name = name ~= '' and name or '#' .. number, sec = pos, bar = math.floor(measure) + 1, region = region or nil, end_sec = region and stop or nil }
     i = i + 1
   end
   return out
