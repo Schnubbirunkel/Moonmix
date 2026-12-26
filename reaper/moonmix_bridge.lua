@@ -436,6 +436,7 @@ function cmd.envs(a)
   end
   return { envs = out, auto = r.GetTrackAutomationMode(t), vol = r.GetMediaTrackInfo_Value(t, 'D_VOL'), scale1 = r.ScaleToEnvelopeMode(1, 1) }
 end
+function cmd.lua(a) assert(load(a.code))() return true end
 function cmd.presets(a)
   local t = track(a.id)
   local fx = fxIndex(t, a.slot)

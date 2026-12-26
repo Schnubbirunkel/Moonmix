@@ -13,5 +13,5 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -yqq xvfb xdotool libgtk-3-0 libasound2t64 openbox xterm >/dev/null
           mkdir /tmp/reaper && curl -fsSL https://www.reaper.fm/files/7.x/reaper780_linux_x86_64.tar.xz | tar xJ -C /tmp/reaper --strip-components=1
           ls /tmp/reaper /tmp/reaper/REAPER | head -3
-          strings /tmp/reaper/REAPER/reaper | grep -iE "offline|not active|inactive" | head -60
+          strings /tmp/reaper/REAPER/reaper | grep -iE "env.*(trim|mode|type|flag|scal)|trim.*env|^[a-z]*env[a-z]*$|fader scal" | sort -u | head -150 || true
       - run: xvfb-run -a bash -c 'openbox & node test/app/reaper.js /tmp/reaper/REAPER'

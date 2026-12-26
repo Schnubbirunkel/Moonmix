@@ -18,7 +18,7 @@ writeFileSync(join(work, 'Song.rpp'), `<REAPER_PROJECT 0.1 "7.0" 1\n  SAMPLERATE
 assert.ok(process.env.CI, 'This sets up REAPER in the home folder, so it runs only on the build servers.');
 const config = defaultReaperDir();
 mkdirSync(config, { recursive: true });
-writeFileSync(join(config, 'reaper.ini'), '[REAPER]\nofflineinact=1\n');
+writeFileSync(join(config, 'reaper.ini'), '[REAPER]\nofflineinact=1\n' + (process.env.INI ?? '').replaceAll(',', '\n') + '\n');
 installBridge(config);
 appendFileSync(join(config, 'Scripts/__startup.lua'), `
 local last
@@ -73,19 +73,22 @@ const loud = async (which = ids) => {
 const near = (a, b) => assert.ok(Math.abs(a - b) < 0.3, `${a} is not ${b}`);
 const before = await step('measure all tracks', loud);
 await step('measure again', async () => (await loud()).forEach((v, i) => near(v, before[i])));
-const show = async (n) => { console.log(n, JSON.stringify(await daw.call('envs', { id: vocal }), null, 1)); try { console.log('LOUD', await loud()); } catch (e) { console.log(e.message); } };
-await step('fader down', () => daw.setMix([{ id: vocal, gain_db: -6 }], 'x'));
-await show('before');
-await step('write', () => daw.writeAutomation(vocal, { what: 'gain' }, [{ sec: 1, value: 0 }, { sec: 1.1, value: 2 }, { sec: 3, value: 2 }, { sec: 3.1, value: 0 }], 'Fader'));
-await show('written');
-await step('write more', () => daw.writeAutomation(vocal, { what: 'gain' }, [{ sec: 4, value: 0 }, { sec: 4.5, value: -3 }], 'Fader'));
-await show('more');
-await step('clear', () => daw.clearAutomation(vocal, { what: 'gain' }));
-await show('cleared');
-await step('write again', () => daw.writeAutomation(vocal, { what: 'gain' }, [{ sec: 1, value: 0 }, { sec: 3, value: 2 }], 'Fader'));
-await show('again');
-await step('pan', () => daw.writeAutomation(vocal, { what: 'pan' }, [{ sec: 1, value: 0 }, { sec: 3, value: 50 }], 'Pan'));
-await show('pan');
+const show = async (n) => { try { const e = await daw.call('envs', { id: vocal }); console.log('##', n, 'auto', e.auto, 'vol', e.vol, e.envs.map((x) => `${x.name} mode ${x.mode} ${x.pts.join(' ')} act ${/ACT.*/.exec(x.chunk)} vis ${/VIS.*/.exec(x.chunk)} type ${/VOLTYPE.*/.exec(x.chunk)}`), 'LOUD', await loud()); } catch (e) { console.log('##', n, e.message); } };
+const pts = [{ sec: 0.95, value: 0 }, { sec: 1, value: 2 }, { sec: 3, value: 2 }, { sec: 3.05, value: 0 }];
+const write = () => daw.writeAutomation(vocal, { what: 'gain' }, pts, 'Fader');
+for (const auto of [0, 1, 2, 3, 4, 5]) {
+  await daw.call('lua', { code: `reaper.SetTrackAutomationMode(reaper.GetTrack(0,1), ${auto})` });
+  await daw.setMix([{ id: vocal, gain_db: -6 }], 'x');
+  await write(); await show(`automation mode ${auto}`);
+  await daw.setMix([{ id: vocal, gain_db: -6 }], 'x'); await show('fader after');
+  await daw.call('lua', { code: `for _ = 1, 40 do local u = reaper.Undo_CanUndo2(0) if not u then break end reaper.Undo_DoUndo2(0) end` });
+  await show('undone');
+}
+for (const [name, act, vis] of [['hidden', 1, 0], ['inactive', 0, 1], ['inactive and hidden', 0, 0]]) {
+  await daw.call('lua', { code: `local t = reaper.GetTrack(0,1) reaper.SetOnlyTrackSelected(t) reaper.Main_OnCommand(40406,0) local e = reaper.GetTrackEnvelopeByName(t,'Volume') local _, c = reaper.GetEnvelopeStateChunk(e,'',false) c = c:gsub('ACT %d','ACT ${act}'):gsub('VIS %d','VIS ${vis}') reaper.SetEnvelopeStateChunk(e,c,false)` });
+  await show(`made ${name}`); await write(); await show(`written ${name}`);
+  await daw.call('lua', { code: `for _ = 1, 40 do local u = reaper.Undo_CanUndo2(0) if not u then break end reaper.Undo_DoUndo2(0) end` });
+}
 const h = { points: [] };
 rmSync(work, { recursive: true, force: true });
 console.log(readFileSync('/tmp/undo.txt', 'utf8'), h.points);
