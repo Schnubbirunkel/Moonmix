@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const BRIDGE = new URL('../../reaper/moonmix_bridge.lua', import.meta.url);
-const PROTOCOL = 3; // As in moonmix_bridge.lua.
+const PROTOCOL = 4; // As in moonmix_bridge.lua.
 const START = '-- Moonmix start', END = '-- Moonmix end';
 
 export function defaultReaperDir() {

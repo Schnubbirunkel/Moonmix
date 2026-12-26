@@ -17,7 +17,7 @@ writeFileSync(join(work, 'Song.rpp'), `<REAPER_PROJECT 0.1 "7.0" 1\n  SAMPLERATE
 assert.ok(process.env.CI, 'This sets up REAPER in the home folder, so it runs only on the build servers.');
 const config = defaultReaperDir();
 mkdirSync(config, { recursive: true });
-writeFileSync(join(config, 'reaper.ini'), '[REAPER]\n');
+writeFileSync(join(config, 'reaper.ini'), '[REAPER]\nofflineinact=1\n');
 installBridge(config);
 appendFileSync(join(config, 'Scripts/__startup.lua'), `
 local last
@@ -32,6 +32,8 @@ local function look()
   local s = io.open('/tmp/selected.txt', 'w')
   local t = reaper.GetSelectedTrack2(0, 0, true)
   local _, name = '', '' if t then _, name = reaper.GetTrackName(t) end
+  local source = reaper.GetMediaItemTake_Source(reaper.GetActiveTake(reaper.GetTrackMediaItem(reaper.GetTrack(0, 0), 0)))
+  local o = io.open('/tmp/length.txt', 'w') o:write((reaper.GetMediaSourceLength(source))) o:close()
   s:write(reaper.CountSelectedTracks2(0, true) .. ' ' .. name) s:close()
   reaper.defer(look)
 end
@@ -50,6 +52,11 @@ for (let i = 0; i < 60 && !daw.alive(); i++) {
 assert.ok(daw.alive(), `REAPER did not start the bridge. Windows: ${windows()}`);
 const step = async (name, fn) => { try { const v = await fn(); console.log(`ok ${name}`); return v; } catch (e) { console.log(`NOT OK ${name}: ${e.message}`); process.exitCode = 1; } };
 
+// Work in another window, as the user does in Moonmix: REAPER then sets its media offline.
+const other = spawn('xterm', [], { stdio: 'ignore' });
+process.on('exit', () => other.kill());
+const offline = async () => { for (let i = 0; i < 60; i++) { if (Number(readFileSync('/tmp/length.txt', 'utf8') || 1) === 0) return; await sleep(250); } throw new Error('the media stayed online'); };
+await step('media go offline in the background', offline);
 await step('status', async () => console.log(await daw.status()));
 const first = await step('overview', () => daw.overview()), ids = first.channels.map((c) => c.id), [bass, vocal] = ids;
 assert.deepEqual(first.channels.map((c) => c.name), ['Bass', 'Vocal', 'MASTER']);
