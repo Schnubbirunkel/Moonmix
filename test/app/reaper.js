@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { ReaperDaw, defaultReaperDir, installBridge } from '../../src/daw/reaper.js';
 import { History } from '../../src/history.js';
+import { apply, capture, match } from '../../src/presets.js';
 import { measureFiles } from '../../src/measure.js';
 import { writeWav } from '../../src/wav.js';
 
@@ -92,23 +93,29 @@ await step('forward to the saved state', async () => { await h.go(daw, h.points.
 await step('selection stays as it was', () => assert.equal(readFileSync('/tmp/selected.txt', 'utf8'), '1 Vocal'));
 const eq = (await daw.insertPlugin('master', 'ReaEQ')).slot;
 await daw.insertPlugin('master', 'JS: volume');
-const all = async (id, slot) => (await daw.params(id, slot)).map((p) => `${p.name}=${p.value}`).join(' ');
-const first5 = (await daw.params('master', eq)).slice(0, 5);
 await daw.setParams('master', eq, [{ id: '0', normalized: 0.8 }, { id: '1', normalized: 0.7 }]);
 await daw.bypassPlugin('master', eq, true);
-await step('save plug-in', async () => {
-  const saved = await daw.call('savePlugin', { id: 'master', slot: eq });
-  console.log(saved.chunk);
-  const was = await all('master', eq);
-  const { slot: there } = await daw.call('loadPlugin', { id: bass, chunk: saved.chunk });
-  assert.equal(await all(bass, there), was);
-  await daw.setParams('master', eq, [{ id: '0', normalized: 0.1 }]);
-  const { slot: back } = await daw.call('loadPlugin', { id: 'master', chunk: saved.chunk, slot: eq });
-  assert.equal(await all('master', back), was);
-  console.log((await daw.overview()).channels.map((c) => [c.name, c.inserts]).flat(2));
-  await daw.call('loadPlugin', { id: bass, chunk: saved.chunk.replaceAll(/reaeq/gi, 'nothere').replace(/<\S+?>/, '') .replace(/\d{9,10}/, '1234567891') });
-  console.log(await daw.call('probe', { id: bass }));
-  console.log((await daw.call('savePlugin', { id: 'master', slot: (await daw.overview()).channels.at(-1).inserts[1].slot })).chunk);
+await daw.setMix([{ id: vocal, gain_db: -4, pan: 30, width: 50 }], 'Levels');
+const all = async (c) => Promise.all(c.inserts.map(async (i) => [i.plugin, i.bypassed, ...(await daw.params(c.id, i.slot)).map((p) => `${p.name}=${p.value}`)]));
+const picture = async () => Object.fromEntries(await Promise.all((await daw.overview()).channels.map(async (c) => [c.name, { gain: c.gain_db, pan: c.pan, width: c.width, output: c.output, sends: c.sends.map((s) => [s.to, s.gain_db, s.pre_fader]), inserts: await all(c) }])));
+await step('a preset on the raw song', async () => {
+  const want = await picture(), preset = JSON.parse(JSON.stringify(await capture(daw, { mix: true, master: true })));
+  await daw.checkpoint();
+  await h.go(daw, 0);
+  assert.equal((await daw.overview()).channels.length, 3);
+  // One plug-in is there already, one is not installed here.
+  const old = await daw.insertPlugin('master', 'ReaEQ');
+  await daw.insertPlugin('master', 'ReaLimit');
+  preset.channels[0].inserts.push({ plugin: 'VST: Gone (Nobody)', name: 'VST: Gone (Nobody)', chunk: preset.channels.at(-1).inserts[0].chunk });
+  const map = match(preset.channels, (await daw.overview()).channels), problems = [];
+  assert.deepEqual(map, [bass, vocal, 'new', 'master']);
+  for (const part of ['mix', 'master']) await apply(daw, preset, { part, map, problems });
+  assert.deepEqual(problems, [{ channel: 'Bass', what: 'VST: Gone (Nobody)', error: 'not_installed' }]);
+  const got = await picture();
+  assert.deepEqual(got.MASTER.inserts.map((i) => i[0]), ['VST: ReaEQ (Cockos)', 'VST: ReaLimit (Cockos)', 'JS: Volume Adjustment']);
+  got.MASTER.inserts.splice(1, 1);
+  assert.deepEqual(got, want);
+  await loud();
 });
 rmSync(work, { recursive: true, force: true });
 console.log(readFileSync('/tmp/undo.txt', 'utf8'), h.points);

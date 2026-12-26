@@ -11,6 +11,7 @@ import { demoDaw } from '../src/demo.js';
 import { History } from '../src/history.js';
 import { openInTerminal } from '../src/providers/cli.js';
 import * as gemini from '../src/providers/gemini.js';
+import { match } from '../src/presets.js';
 import { textCalls, trim } from '../src/providers/openai.js';
 import { writeWav } from '../src/wav.js';
 
@@ -248,6 +249,65 @@ test('own states: saved by name after work by hand, back to raw and to them agai
   await chat('Neu');
   assert.deepEqual(app.log.find((e) => e.type === 'lost').names, ['Mein Stand']);
   srv.close(); await app.close();
+});
+
+test('presets: a finished mix and master on another song', async () => {
+  const { app, api, store } = await start(), daw = app.daws.luna;
+  const wait = async () => { while (app.running) await new Promise((r) => setTimeout(r, 20)); };
+  const look = async () => { const { channels } = (await api('GET', 'session')).data.session; return Object.fromEntries(channels.map((c) => [c.name, c])); };
+  const value = async (c, slot, name) => (await daw.params(c.id, slot)).find((p) => p.name === name).value;
+  const start0 = await look(), master = Object.values(start0).find((c) => c.kind === 'master');
+  // The mix: levels, a compressor, a bus with a send, a limiter on the master.
+  await daw.setMix([{ id: start0.Vocal.id, gain_db: -3, pan: 10 }], 'x');
+  const { slot } = await daw.insertPlugin(start0.Vocal.id, 'uaudio_channel_comp');
+  await daw.setParams(start0.Vocal.id, slot, [{ id: 'threshold', to: '-20 dB' }, { id: 'mode', to: 'Opto' }]);
+  const threshold = await value(start0.Vocal, slot, 'Threshold');
+  await daw.insertPlugin(start0.Vocal.id, 'uaudio_channel_eq');
+  const bus = await daw.createBus('Hall', 'x');
+  await daw.setSend(start0.Vocal.id, bus.id, { gain_db: -9 }, 'x');
+  const lim = await daw.insertPlugin(master.id, 'uaudio_limiter');
+  await daw.setParams(master.id, lim.slot, [{ id: 'gain', normalized: 0.25 }]);
+  await daw.bypassPlugin(master.id, lim.slot, true);
+  const amp = start0['Guitar L'].inserts[0];
+  assert.equal((await api('POST', 'preset-save', { name: 'Rock', mix: true, master: true, without: [`${start0['Guitar L'].id}/${amp.slot}`] })).status, 200);
+  await wait();
+  const [p] = (await api('GET', 'state')).data.presets;
+  assert.deepEqual(p.channels.find((c) => c.name === 'Vocal').plugins, ['LUNA Compressor', 'LUNA EQ']);
+  assert.deepEqual([p.channels.find((c) => c.name === 'Guitar L').plugins, p.channels.find((c) => c.name === 'Guitar R').plugins, p.channels.find((c) => c.name === 'Bass').plugins], [[], ['Demo Guitar Amp'], []]);
+  assert.equal((await api('POST', 'preset-save', { name: ' ', mix: true })).status, 400);
+  // Another song, with a compressor already there and one plug-in missing.
+  const other = await demoDaw();
+  app.daws.luna = other;
+  const v = (await look()).Vocal, had = await other.insertPlugin(v.id, 'uaudio_channel_comp');
+  const plan = (await api('POST', 'preset-plan', { name: 'Rock' })).data;
+  assert.equal(plan.map[plan.channels.findIndex((c) => c.name === 'Vocal')], v.id);
+  assert.equal(plan.map[plan.channels.findIndex((c) => c.name === 'Hall')], 'new');
+  const saved = app.presets.get('rock');
+  saved.channels.find((c) => c.name === 'Snare').inserts.push({ plugin: 'Gone', pluginId: 'gone', values: {} });
+  assert.equal((await api('POST', 'preset-apply', { name: 'Rock', map: plan.map })).status, 200);
+  await wait();
+  const now = await look(), m = Object.values(now).find((c) => c.kind === 'master');
+  assert.deepEqual([now.Vocal.gain_db, now.Vocal.pan, now.Vocal.inserts.map((i) => i.plugin)], [-3, 10, ['LUNA Compressor', 'LUNA EQ']]);
+  assert.equal(await value(now.Vocal, had.slot, 'Threshold'), threshold);
+  assert.equal(await value(now.Vocal, had.slot, 'Mode'), 'Opto');
+  assert.deepEqual(now.Vocal.sends.map((s) => [s.to, s.gain_db]), [['Hall', -9]]);
+  assert.deepEqual([m.inserts[0].plugin, m.inserts[0].bypassed, await value(m, m.inserts[0].slot, 'Gain')], ['LUNA Limiter', true, '6.0 dB']);
+  assert.deepEqual(app.log.at(-1), { type: 'preset', problems: [{ channel: 'Snare', what: 'Gone', error: 'not_installed' }] });
+  const h = (await api('GET', 'state')).data.history;
+  assert.deepEqual(h.marks, { raw: 0, mix: 1, master: 2 });
+  await api('POST', 'goto', { index: 0 }); assert.equal((await look()).Vocal.gain_db, -8);
+  // Presets survive a restart and belong to one DAW.
+  assert.equal(new App({ store, port: 0, daws: {} }).presets.list().length, 1);
+  saved.daw = 'reaper';
+  assert.equal((await api('POST', 'preset-plan', { name: 'Rock' })).data.error, 'preset_daw');
+  assert.deepEqual((await api('POST', 'preset-delete', { name: 'Rock' })).data.presets, []);
+  await app.close(); await daw.close();
+});
+
+test('presets: finds the track that fits', () => {
+  const from = [{ name: 'Vocal', kind: 'audio' }, { name: 'Kick In', kind: 'audio' }, { name: 'Gtr', kind: 'audio' }, { name: 'Hall', kind: 'bus' }, { name: 'MASTER', kind: 'master' }];
+  const to = [{ id: '1', name: 'Lead Vocal', kind: 'audio' }, { id: '2', name: 'kick-in', kind: 'audio' }, { id: '3', name: 'Gtr L', kind: 'audio' }, { id: '4', name: 'Gtr R', kind: 'audio' }, { id: 'm', name: 'MASTER', kind: 'master' }];
+  assert.deepEqual(match(from, to), ['1', '2', '', 'new', 'master']);
 });
 
 test('own states in LUNA, also after undo by hand', async () => {

@@ -7,6 +7,7 @@ import { DEFAULTS } from './config.js';
 import { LunaDaw } from './daw/luna.js';
 import { ReaperDaw, defaultReaperDir, installBridge } from './daw/reaper.js';
 import { History } from './history.js';
+import { Presets, capture, apply, match, summary } from './presets.js';
 import { measureFiles } from './measure.js';
 import { serveMcp } from './mcp.js';
 import { openInTerminal } from './providers/cli.js';
@@ -33,6 +34,7 @@ export class App {
       onLost: (names) => this.record({ type: 'lost', names }),
     });
     this.toolbox = new Toolbox({ history: this.history, getDaw: async () => this.daw(), settings: () => store.settings, references: () => store.references, onEvent: (e) => this.onTool(e), ...toolbox });
+    this.presets = new Presets(join(store.dir, 'presets'));
     this.newChat();
   }
   /** Only the desktop app can replace itself, so it brings the updater. */
@@ -123,6 +125,63 @@ export class App {
     this.send({ type: 'session_changed', history: this.history.view() });
   }
 
+  /** Something longer that is not a conversation: the window shows it as running, and Stop ends it. */
+  async work(fn) {
+    if (this.running) throw new Error('busy');
+    const { signal } = (this.running = new AbortController());
+    this.send({ type: 'running', running: true });
+    try {
+      return await this.toolbox.exclusive(async () => fn(await this.connected(), signal));
+    } catch (e) { this.record(e.message === 'stopped' ? { type: 'stopped' } : { type: 'error', error: e.message }); } finally {
+      this.history.release();
+      this.toolbox.cached = undefined;
+      this.running = undefined;
+      this.send({ type: 'running', running: false, history: this.history.view() });
+    }
+  }
+  /** A finished mix or master as a preset for other songs. */
+  savePreset({ name: given, mix, master, without = [] }) {
+    const name = String(given ?? '').replace(/\p{C}/gu, '').trim().slice(0, 60);
+    if (!name || !(mix || master)) throw new Error('empty');
+    if (this.running) throw new Error('busy');
+    void this.work(async (daw, signal) => {
+      this.record({ type: 'tool', state: 'start', name: 'save_preset', where: name });
+      try {
+        const preset = await capture(daw, { mix: mix === true, master: master === true, without: new Set(without), signal });
+        this.presets.save({ name, daw: daw.id, saved: new Date().toISOString(), ...preset });
+      } catch (e) { this.record({ type: 'tool', state: 'error', name: 'save_preset', where: name, error: e.message }); return; }
+      this.record({ type: 'tool', state: 'done', name: 'save_preset', where: name, writes: true });
+      this.send({ type: 'presets', presets: this.presets.list() });
+    });
+  }
+  async planPreset(name) {
+    const preset = this.presets.get(name), daw = await this.connected();
+    if (preset.daw !== daw.id) throw new Error('preset_daw');
+    const { channels } = await this.toolbox.exclusive(() => this.toolbox.session(daw, true));
+    return { ...summary(preset), map: match(preset.channels, channels), targets: channels.filter((c) => c.kind !== 'master').map((c) => ({ id: c.id, name: c.name, kind: c.kind })) };
+  }
+  applyPreset({ name, map = [], mix = true, master = true }) {
+    const preset = this.presets.get(name);
+    if (this.running) throw new Error('busy');
+    void this.work(async (daw, signal) => {
+      if (preset.daw !== daw.id) throw new Error('preset_daw');
+      this.history.release();
+      await this.history.begin(daw);
+      this.record({ type: 'tool', state: 'start', name: 'apply_preset', where: name });
+      const problems = [];
+      try {
+        // Mix and master are steps of their own, so Raw, Mix and Master keep working.
+        for (const part of ['mix', 'master']) {
+          if (!(part === 'mix' ? mix : master) || !preset.channels.some((c) => (c.kind === 'master') === (part === 'master'))) continue;
+          try { await apply(daw, preset, { part, map, problems, signal }); } finally { await this.history.add(daw, { tool: 'apply_preset', where: name, master: part === 'master' }); }
+        }
+        this.moved = true;
+      } catch (e) { this.record({ type: 'tool', state: 'error', name: 'apply_preset', where: name, error: e.message }); return; } finally { this.send({ type: 'session_changed', history: this.history.view() }); }
+      this.record({ type: 'tool', state: 'done', name: 'apply_preset', where: name, writes: true });
+      this.record({ type: 'preset', problems });
+    });
+  }
+
   /** Save the state the DAW shows now, so the user can always come back to it. */
   async saveState(given) {
     if (this.running) throw new Error('busy');
@@ -152,7 +211,7 @@ export class App {
     const daw = this.store.settings.daw;
     const s = this.store.settings;
     return {
-      settings: this.publicSettings(), references: this.store.references, log: this.log, running: Boolean(this.running), update: this.updater?.view() ?? null, history: this.history.key?.startsWith(`${daw}:`) ? this.history.view() : null, demo: this.demo,
+      settings: this.publicSettings(), references: this.store.references, presets: this.presets.list(), log: this.log, running: Boolean(this.running), update: this.updater?.view() ?? null, history: this.history.key?.startsWith(`${daw}:`) ? this.history.view() : null, demo: this.demo,
       reaperDir: defaultReaperDir(), platform: process.platform,
       providers: { claude: Boolean(claude.find(s)), agy: Boolean(gemini.find(s)), agySetUp: gemini.isSetUp(this.mcpUrl) },
     };
@@ -170,6 +229,10 @@ export class App {
     'POST goto': (b) => this.goTo(b.index),
     'POST save-state': (b) => this.saveState(b.name),
     'POST forget-state': (b) => { if (this.running) throw new Error('busy'); this.history.unname(b.name); return { history: this.history.view() }; },
+    'POST preset-save': (b) => { this.savePreset(b); },
+    'POST preset-plan': (b) => { if (this.running) throw new Error('busy'); return this.planPreset(b.name); },
+    'POST preset-apply': (b) => { this.applyPreset(b); },
+    'POST preset-delete': (b) => { this.presets.remove(b.name); return { presets: this.presets.list() }; },
     'POST measure': async () => { await this.toolbox.call('measure', {}); },
     'POST settings': (b) => {
       if (this.running) throw new Error('busy');

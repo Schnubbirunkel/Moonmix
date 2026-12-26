@@ -240,6 +240,29 @@ export class LunaDaw {
     }
     return out;
   }
+  /** LUNA hands out no whole plug-in states, so a saved plug-in is the position of all its controls. */
+  async savePlugin(id, slotId) {
+    const { slot } = await this.slot(id, slotId);
+    return { pluginId: slot.pluginId.value, bypassed: slot.bypassed.value === true, values: Object.fromEntries(slot.params.map((p) => [p.id, p.normalized.value]).filter(([, v]) => typeof v === 'number')) };
+  }
+  async loadPlugin(id, saved, slotId) {
+    if (!slotId) {
+      await this.client();
+      await this.luna.plugins.load();
+      if (!this.luna.plugins.byId(saved.pluginId)) throw new Error('not_installed');
+      slotId = (await this.insertPlugin(id, saved.pluginId, /^effect_/.test(saved.slot ?? 'effect_') ? {} : { slot: saved.slot })).slot;
+    }
+    const { s, slot } = await this.slot(id, slotId);
+    // Twice, because some controls only accept their value once another one is set.
+    for (let i = 0; i < 2; i++) {
+      const open = slot.params.filter((p) => Math.abs((saved.values[p.id] ?? p.normalized.value) - p.normalized.value) > 1e-4);
+      if (!open.length) break;
+      await s.transaction('Moonmix: Preset', async () => { for (const p of open) await p.normalized.set(saved.values[p.id]); });
+      await this.luna.settled();
+    }
+    if (slot.bypassed.value !== saved.bypassed) await slot.setBypassed(saved.bypassed);
+    return { slot: slotId };
+  }
   async presets(id, slotId, search) {
     const { slot } = await this.slot(id, slotId);
     const rows = await this.luna.presets.query({ pluginId: slot.pluginId.value, ...(search ? { search } : {}), withTags: true, limit: 60 });
