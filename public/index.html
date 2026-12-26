@@ -43,8 +43,10 @@
     <div id="history" hidden>
       <div class="segment" id="marks"><button data-mark="raw" data-t="raw"></button><button data-mark="mix" data-t="mix"></button><button data-mark="master" data-t="master"></button></div>
       <div class="walk"><button data-go="first" data-t="to_start"></button><button data-go="back" data-t="back"></button><span id="where"></span><button data-go="next" data-t="next"></button><button data-go="last" data-t="to_end"></button></div>
+      <div id="saved"></div><p id="saved-note" class="note"></p>
       <details><summary data-t="all_steps"></summary><ol id="steps"></ol></details>
     </div>
+    <button id="save-state" data-t="save_state" hidden></button>
     <div id="channels"></div>
     <button id="measure" data-t="measure"></button>
   </section>
@@ -58,6 +60,21 @@
     <p id="update-note" class="note" role="status"></p>
     <menu><button id="update-later" class="quiet" data-t="later"></button><button id="update-now" class="main" data-t="update_now"></button></menu>
   </div>
+</dialog>
+<dialog id="save-dialog">
+  <form method="dialog">
+    <h2 data-t="save_state"></h2>
+    <p data-t="save_help"></p>
+    <input id="save-name" maxlength="60" required autocomplete="off">
+    <menu class="turned"><button value="save" class="main" data-t="save"></button><button value="cancel" class="quiet" formnovalidate data-t="cancel"></button></menu>
+  </form>
+</dialog>
+<dialog id="lose-dialog">
+  <form method="dialog">
+    <h2 id="lose-title"></h2>
+    <p data-t="lose_help"></p>
+    <menu><button value="cancel" class="quiet" data-t="cancel"></button><button value="anyway" data-t="lose_anyway"></button><button value="jump" class="main" id="lose-jump"></button></menu>
+  </form>
 </dialog>
 <dialog id="settings">
   <form method="dialog">

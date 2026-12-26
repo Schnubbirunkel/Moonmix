@@ -21,6 +21,8 @@ Für Clips, Noten, Aufnahmen und das Löschen von Spuren gibt es keine Befehle.
 
 Moonmix merkt sich jeden Schritt der KI. **Roh**, **Mix** und **Master** schalten direkt zwischen den drei Fassungen um, „Zurück“ und „Vor“ gehen schrittweise, „Anfang“ setzt alles auf den Stand vor der KI. Unter „Alle Schritte“ springst du an jede Stelle. Eigene Änderungen in der DAW tauchen als eigener Schritt auf. Machst du von einem früheren Stand aus weiter, fallen die späteren Schritte weg, wie beim Undo in der DAW.
 
+Hast du nach der KI selbst noch etwas geändert, hältst du das mit **Stand speichern** unter einem eigenen Namen fest. Von dort springst du auf „Roh“ und mit einem Klick wieder zurück. Gespeicherte Stände gehören zum Undo-Verlauf der DAW: Änderst du von einem früheren Stand aus etwas, gehen sie verloren. Bevor die KI das tut, fragt Moonmix nach.
+
 ## Herunterladen
 
 Auf der [Release-Seite](https://github.com/Schnubbirunkel/Moonmix/releases/latest) gibt es beide Apps. Moonmix muss auf demselben Computer laufen wie deine DAW und braucht Luna ab 3.1.4 oder Reaper ab 6.37.

@@ -27,7 +27,11 @@ export class App {
     this.clients = new Set();
     this.runDir = join(store.dir, 'run');
     mkdirSync(this.runDir, { recursive: true });
-    this.history = new History({ load: () => store.read('history.json', null), save: (h) => store.write('history.json', h) });
+    this.history = new History({
+      load: (key) => this.histories().find((h) => h.key === key) ?? null,
+      save: (h) => store.write('history.json', [h, ...this.histories().filter((x) => x.key !== h.key)].slice(0, 100)),
+      onLost: (names) => this.record({ type: 'lost', names }),
+    });
     this.toolbox = new Toolbox({ history: this.history, getDaw: async () => this.daw(), settings: () => store.settings, references: () => store.references, onEvent: (e) => this.onTool(e), ...toolbox });
     this.newChat();
   }
@@ -98,12 +102,14 @@ export class App {
     this.moved = false;
     return [text, ...notes].join('\n\n');
   }
+  /** One history per session, the latest first. Up to 0.3.0 there was only one in the file. */
+  histories() { return [this.store.read('history.json', [])].flat().filter((h) => h?.key); }
   /** After a restart: is there a history for the session that is open now? */
   async recall(daw) {
     if (this.running || this.history.ready) return;
     const { id, session } = await daw.status(), key = `${daw.id}:${id ?? session}`;
     if (this.history.key === key) return;
-    if (this.store.read('history.json', null)?.key === key) return this.toolbox.exclusive(async () => { await this.history.begin(daw); this.history.release(); });
+    if (this.histories().some((h) => h.key === key)) return this.toolbox.exclusive(async () => { await this.history.begin(daw); this.history.release(); });
     Object.assign(this.history, { key: undefined, points: [], pos: 0 });
   }
   /** Show any state between the raw session and the finished master. */
@@ -115,6 +121,16 @@ export class App {
     });
     this.moved = true;
     this.send({ type: 'session_changed', history: this.history.view() });
+  }
+
+  /** Save the state the DAW shows now, so the user can always come back to it. */
+  async saveState(given) {
+    if (this.running) throw new Error('busy');
+    const name = String(given ?? '').replace(/\p{C}/gu, '').trim().slice(0, 60);
+    if (!name) throw new Error('empty');
+    const daw = this.daw();
+    await this.toolbox.exclusive(async () => { try { await this.history.name(daw, name); } finally { this.history.release(); } });
+    return { history: this.history.view() };
   }
 
   async addReference(name, wav) {
@@ -152,6 +168,8 @@ export class App {
     'POST update-check': async () => { await this.updater?.check(); return this.state(); },
     'POST update': () => { if (!this.updater) throw new Error('not found'); if (this.running) throw new Error('busy'); void this.updater.update(); },
     'POST goto': (b) => this.goTo(b.index),
+    'POST save-state': (b) => this.saveState(b.name),
+    'POST forget-state': (b) => { if (this.running) throw new Error('busy'); this.history.unname(b.name); return { history: this.history.view() }; },
     'POST measure': async () => { await this.toolbox.call('measure', {}); },
     'POST settings': (b) => {
       if (this.running) throw new Error('busy');

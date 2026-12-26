@@ -221,6 +221,54 @@ test('history follows edits made by hand in LUNA', async () => {
   await daw.close();
 });
 
+test('own states: saved by name after work by hand, back to raw and to them again', async () => {
+  const srv = await fakeServer([call('set_mix', { changes: [{ channel: 'Vocal', gain_db: -4 }] }), call('insert_plugin', { channel: 'MASTER', plugin_id: 'uaudio_limiter' }), { role: 'assistant', content: 'ok' }, call('set_mix', { changes: [{ channel: 'Kick', gain_db: -9 }] }), { role: 'assistant', content: 'ok' }]);
+  const { app, api, chat, store } = await start({ provider: 'openai', openaiUrl: srv.url, openaiModel: 'm' }), daw = app.daws.luna;
+  const vocal = async () => (await api('GET', 'session')).data.session.channels.find((c) => c.name === 'Vocal');
+  const byHand = async (gain_db) => { await daw.setMix([{ id: 't5', gain_db }], 'Hand'); await daw.checkpoint(); };
+  await chat('Mix und Master');
+  await byHand(-1);
+  let r = await api('POST', 'save-state', { name: ' Mein Stand ' });
+  assert.equal(r.status, 200, r.data.error);
+  assert.deepEqual(r.data.history.points.map((p) => p.saved ?? p.kind), ['raw', 'step', 'step', 'Mein Stand']);
+  assert.deepEqual(r.data.history.marks, { raw: 0, mix: 1, master: 2 });
+  for (const [index, gain] of [[0, -8], [3, -1], [2, -4], [3, -1]]) { assert.equal((await api('POST', 'goto', { index })).status, 200); assert.equal((await vocal()).gain_db, gain); }
+  // The same name moves on to the new state; the old one stays as a step.
+  await byHand(-2);
+  r = await api('POST', 'save-state', { name: 'Mein Stand' });
+  assert.deepEqual(r.data.history.points.map((p) => p.saved ?? p.kind), ['raw', 'step', 'step', 'hand', 'Mein Stand']);
+  // Another song in between does not make Moonmix forget it.
+  store.write('history.json', [{ key: 'luna:other', points: [], pos: 0 }, ...app.histories()]);
+  const again = new App({ store, port: 0, daws: app.daws });
+  await again.recall(daw);
+  assert.equal(again.history.view().points.at(-1).saved, 'Mein Stand');
+  assert.equal((await api('POST', 'save-state', { name: ' ' })).status, 400);
+  // New work from an earlier state cuts it off, and Moonmix says so.
+  await api('POST', 'goto', { index: 0 });
+  await chat('Neu');
+  assert.deepEqual(app.log.find((e) => e.type === 'lost').names, ['Mein Stand']);
+  srv.close(); await app.close();
+});
+
+test('own states in LUNA, also after undo by hand', async () => {
+  const daw = await demoDaw(), native = LunaDaw.prototype;
+  for (const k of ['checkpoint', 'restore', 'locate']) daw[k] = native[k].bind(daw);
+  const { slot } = await daw.insertPlugin('t5', 'uaudio_channel_comp'), set = (to) => daw.setParams('t5', slot, [{ id: 'threshold', to }]);
+  const now = async () => (await daw.params('t5', slot)).find((p) => p.name === 'Threshold').normalized.toFixed(1);
+  const h = new History();
+  await h.begin(daw); const raw = await now();
+  await set('-18 dB'); const middle = await now(), uid = await daw.checkpoint();
+  await set('-42 dB'); const end = await now();
+  await h.name(daw, 'Ende');
+  await daw.restore(uid); // As with undo in LUNA itself.
+  await h.name(daw, 'Mitte');
+  assert.deepEqual(h.points.map((p) => p.saved), [undefined, 'Mitte', 'Ende']);
+  await h.go(daw, 0); assert.equal(await now(), raw);
+  await h.go(daw, 2); assert.equal(await now(), end);
+  await h.go(daw, 1); assert.equal(await now(), middle);
+  await daw.close();
+});
+
 test('the sign-in button starts the program in a terminal', { skip: !process.env.CI || process.platform === 'linux' }, async () => {
   const dir = temp(), out = join(dir, 'ran.txt'), win = process.platform === 'win32', bin = join(dir, win ? 'my claude.cmd' : 'my claude');
   writeFileSync(bin, win ? `@echo ok> "${out}"\r\n@exit\r\n` : `#!/bin/sh\necho ok > "${out}"\n`);

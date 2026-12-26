@@ -12,6 +12,7 @@ const clampPan = (v) => Math.max(-100, Math.min(100, v));
 export class LunaDaw {
   id = 'luna';
   label = 'LUNA';
+  marksAnywhere = true; // A checkpoint only reads where the undo history stands.
   /** `connect` is replaced by the demo and the tests. */
   constructor({ connect } = {}) {
     this.open = connect ?? (() => Luna.connect({ requestTimeoutMs: 20_000, log: () => {} }));

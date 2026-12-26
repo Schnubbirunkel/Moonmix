@@ -55,6 +55,18 @@ await page.click('[data-mark=raw]');
 await page.waitForFunction(() => /-8 dB/.test([...document.querySelectorAll('.channel')].find((c) => c.textContent.includes('Vocal')).textContent));
 await page.click('[data-go=last]');
 await page.waitForFunction(() => document.querySelector('#where').textContent === '4 / 4');
+await page.click('#save-state');
+await page.fill('#save-name', 'Meine Version');
+await page.press('#save-name', 'Enter');
+await page.waitForSelector('#saved .on');
+await page.click('[data-mark=raw]');
+await page.waitForFunction(() => document.querySelector('#where').textContent === '0 / 4');
+await page.fill('#text', 'Noch mal');
+await page.press('#text', 'Enter');
+await page.click('#lose-jump'); // Asks first, then goes to the saved state.
+await page.waitForFunction(() => !document.querySelector('#stop').hidden);
+await page.waitForFunction(() => document.querySelector('#stop').hidden);
+assert.equal(await page.locator('#saved span').count(), 1);
 await page.click('#lang');
 await page.waitForSelector('html[lang=en]');
 await page.waitForTimeout(1500);

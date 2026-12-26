@@ -21,6 +21,8 @@ There are no commands for clips, notes, recordings or deleting tracks.
 
 Moonmix remembers every step of the AI. **Raw**, **Mix** and **Master** switch directly between the three versions, "Back" and "Forward" go step by step, and "Start" returns to the state before the AI. "All steps" lets you jump anywhere. Your own changes in the DAW appear as a step of their own. If you continue from an earlier state, the later steps are dropped, as with undo in the DAW.
 
+If you have changed something yourself after the AI, **Save state** keeps it under a name of your own. From there you can jump to "Raw" and back again with one click. Saved states are part of the DAW's undo history: if you change something from an earlier state, they are lost. Moonmix asks before the AI does that.
+
 ## Download
 
 Both apps are on the [release page](https://github.com/Schnubbirunkel/Moonmix/releases/latest). Moonmix must run on the same computer as your DAW and needs LUNA 3.1.4 or newer, or REAPER 6.37 or newer.

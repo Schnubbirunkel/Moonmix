@@ -5,6 +5,7 @@ if (/Electron/.test(navigator.userAgent) && /Macintosh/.test(navigator.userAgent
 const $ = (s) => document.querySelector(s), token = $('meta[name=token]').content;
 let state, lang = 'de', session, measured = new Map(), loadingRef = 0, measuring = false, moving = false;
 const t = (k) => LANGUAGES[lang][k] ?? LANGUAGES.en[k] ?? k;
+const fill = (key, values) => t(key).replace(/\{(\w)\}/g, (_, k) => values[k]);
 const problem = (m) => { const key = Object.keys(LANGUAGES[lang]).find((k) => k === m || (/^[A-Z]/.test(k) && m.startsWith(k))); return key ? t(key) : m; };
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 async function api(method, name, data, headers = {}) {
@@ -35,6 +36,7 @@ function add(e) {
   let box;
   if (e.type === 'user') box = el('div', 'user', e.text);
   else if (e.type === 'text') { box = el('div', 'text'); box.raw = e.text; markdown(box, e.text); } else if (e.type === 'error') box = el('div', 'error', problem(e.error));
+  else if (e.type === 'lost') box = el('div', 'tool', e.names.map((n) => fill('state_lost', { n })).join(' '));
   else if (e.type === 'stopped') box = el('div', 'tool', t('stopped'));
   else if (e.type === 'tool') {
     const open = [...log.querySelectorAll('.tool.start')].findLast((x) => x.name === e.name);
@@ -59,6 +61,7 @@ function onText(e) {
 const num = (v, unit) => (v === null || v === undefined ? '–' : `${v.toLocaleString(lang, { maximumFractionDigits: 1 })} ${unit}`);
 function drawSession() {
   $('#session-name').textContent = session?.name ?? t('no_session');
+  $('#save-state').hidden = !session;
   $('#session-info').textContent = session ? `${session.tempo} ${t('bpm')}, ${Math.floor(session.length_s / 60)}:${String(Math.round(session.length_s % 60)).padStart(2, '0')}` : '';
   $('#channels').replaceChildren(...(session?.channels ?? []).map((c) => {
     const m = measured.get(c.name), row = el('div', `channel ${c.kind}${c.mute ? ' off' : ''}`);
@@ -119,6 +122,7 @@ function running() {
   $('#stop').hidden = !state.running;
   for (const b of document.querySelectorAll('#send, #actions button, #daw button, #provider, #advise, #measure, #open-settings')) b.disabled = state.running;
   $('#measure').disabled ||= measuring || moving;
+  $('#save-state').disabled = state.running || measuring || moving;
   $('#send').disabled ||= moving;
   for (const b of $('#actions').children) if (b.localName === 'button') b.disabled ||= moving;
   drawHistory();
@@ -126,7 +130,7 @@ function running() {
 }
 function drawHistory() {
   const h = state.history, box = $('#history'), locked = state.running || moving;
-  box.hidden = !(h?.points.length > 1);
+  box.hidden = !(h?.points.length > 1 || h?.points.some((p) => p.saved));
   if (box.hidden) return;
   const last = h.points.length - 1;
   for (const b of $('#marks').children) {
@@ -138,11 +142,25 @@ function drawHistory() {
   }
   for (const b of document.querySelectorAll('.walk button')) b.disabled = locked || (['first', 'back'].includes(b.dataset.go) ? h.pos === 0 : h.pos === last);
   $('#where').textContent = moving ? t('moving') : `${h.pos} / ${last}`;
+  $('#saved').replaceChildren(...h.points.flatMap((p, i) => {
+    if (!p.saved) return [];
+    const chip = el('span', i === h.pos ? 'on' : ''), go = el('button', '', p.saved), x = el('button', '', '×');
+    go.disabled = x.disabled = locked;
+    go.setAttribute('aria-pressed', i === h.pos);
+    go.onclick = () => goTo(i);
+    x.title = t('forget_state');
+    x.setAttribute('aria-label', `${p.saved}: ${t('forget_state')}`);
+    x.onclick = async () => { try { state.history = (await api('POST', 'forget-state', { name: p.saved })).history; drawHistory(); } catch (e) { fail(e); } };
+    chip.append(go, x);
+    return [chip];
+  }));
+  const ahead = savedAhead();
+  $('#saved-note').textContent = ahead ? fill('saved_ahead', { n: ahead.saved }) : '';
   const items = [];
   let round;
   h.points.forEach((p, i) => {
     if (p.kind === 'step' && p.round !== round) { round = p.round; if (p.title) items.push(el('li', 'round', p.title)); }
-    const b = el('button', i === h.pos ? 'now' : i > h.pos ? 'undone' : '', p.kind === 'raw' ? t('raw_point') : p.kind === 'hand' ? t('hand') : [t(`t_${p.tool}`), p.where].filter(Boolean).join(': '));
+    const b = el('button', i === h.pos ? 'now' : i > h.pos ? 'undone' : '', p.saved ? `★ ${p.saved}` : p.kind === 'raw' ? t('raw_point') : p.kind === 'hand' ? t('hand') : [t(`t_${p.tool}`), p.where].filter(Boolean).join(': '));
     b.disabled = locked;
     b.onclick = () => goTo(i);
     if (i === h.pos) b.setAttribute('aria-current', 'true');
@@ -153,6 +171,28 @@ function drawHistory() {
   const steps = $('#steps'), top = steps.scrollTop;
   steps.replaceChildren(...items);
   steps.scrollTop = top;
+}
+/** The newest saved state after the one that is showing. New work from here would cut it off. */
+const savedAhead = () => state.history?.points.findLast((p, i) => p.saved && i > state.history.pos);
+/** Ask a question in a dialog; the answer is the value of the button. */
+function ask(id) {
+  const d = $(id);
+  d.returnValue = 'cancel';
+  d.showModal();
+  return new Promise((r) => d.addEventListener('close', () => r(d.returnValue), { once: true }));
+}
+async function saveState() {
+  const names = state.history?.points.map((p) => p.saved) ?? [], field = $('#save-name');
+  let name = t('my_state');
+  for (let i = 2; names.includes(name); i++) name = `${t('my_state')} ${i}`;
+  field.value = name;
+  field.setAttribute('aria-label', t('save_name'));
+  const answer = ask('#save-dialog');
+  field.select();
+  if (await answer !== 'save' || !field.value.trim()) return;
+  moving = true; running();
+  try { state.history = (await api('POST', 'save-state', { name: field.value })).history; } catch (e) { fail(e); }
+  moving = false; running();
 }
 async function goTo(index) {
   if (moving || state.running || index === null) return;
@@ -169,6 +209,14 @@ function redraw() {
 }
 async function send(text) {
   if (!text.trim() || state.running || moving) return;
+  const ahead = state.settings.mode === 'edit' && savedAhead();
+  if (ahead) {
+    $('#lose-title').textContent = fill('lose_title', { n: ahead.saved });
+    $('#lose-jump').textContent = fill('lose_jump', { n: ahead.saved });
+    const answer = await ask('#lose-dialog');
+    if (answer === 'jump') await goTo(state.history.points.indexOf(ahead)); else if (answer !== 'anyway') return;
+    if (answer === 'jump' && savedAhead()) return; // It did not work; the reason is in the conversation.
+  }
   try { await api('POST', 'chat', { text }); if ($('#text').value === text) $('#text').value = ''; } catch (e) { fail(e); }
 }
 async function save(changes) { try { state = await api('POST', 'settings', changes); redraw(); } catch (e) { fail(e); redraw(); } }
@@ -204,6 +252,7 @@ $('#status').onclick = loadSession;
 for (const b of $('#daw').children) b.onclick = async () => { measured.clear(); session = undefined; await save({ daw: b.dataset.daw }); await loadSession(); };
 for (const b of $('#marks').children) b.onclick = () => goTo(state.history.marks[b.dataset.mark]);
 for (const b of document.querySelectorAll('.walk button')) b.onclick = () => { const { pos, points } = state.history; void goTo({ first: 0, back: pos - 1, next: pos + 1, last: points.length - 1 }[b.dataset.go]); };
+$('#save-state').onclick = saveState;
 $('#measure').onclick = async () => { measuring = true; running(); try { await api('POST', 'measure'); } catch (e) { fail(e); } measuring = false; running(); };
 let drags = 0;
 const hasFiles = (e) => e.dataTransfer?.types.includes('Files');
@@ -281,7 +330,7 @@ $('#load-models').onclick = async () => {
 };
 
 /* ---------- Updates ---------- */
-const sheet = $('#update-dialog'), fill = (key, values) => t(key).replace(/\{(\w)\}/g, (_, k) => values[k]);
+const sheet = $('#update-dialog');
 /** Release notes hold German, a line, then English, each with a part about installing that is not needed here. */
 function ownNotes(text) {
   const parts = text.replace(/\r/g, '').split(/\n---+\n/), own = parts[lang === 'de' ? 0 : 1] ?? parts[0];
