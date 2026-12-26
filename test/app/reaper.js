@@ -131,6 +131,7 @@ await step('automation of a plug-in, and back', async () => {
   const at = async (startSec, stopSec) => { const to = join(work, `r${n++}`); mkdirSync(to); return (await measureFiles(await daw.render({ ids: [vocal], startSec, stopSec, dir: to }), { timeline: false }))[0].lufs_integrated; };
   const was = await at(0, 6), p = (await daw.params(vocal, js))[0];
   await daw.writeAutomation(vocal, target, [{ sec: 2, value: p.normalized * 0.9 }, { sec: 4, value: p.normalized * 0.9 }], 'Param');
+  console.log('param', p, await daw.call('params', { id: vocal, slot: js }).then((x) => x[0]), was, await at(0, 1.9), await at(2.1, 3.9), await at(4.1, 6));
   near(await at(0, 1.9), was); near(await at(4.1, 6), was);
   const part = await at(2.1, 3.9);
   assert.ok(part < was - 1, `${part} is not below ${was}`);
