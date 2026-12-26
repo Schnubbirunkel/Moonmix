@@ -50,7 +50,7 @@ const TOOLS = [
   ['create_bus', 'Create a stereo bus, for groups or for effects such as reverb and delay.', obj({ name: S('Name') }, ['name']), true],
   ['set_output', 'Route a channel\'s main output into a bus. Only when a group bus is needed.', obj({ channel: CH, bus: S('Name or id of the bus, or of the master') }, ['channel', 'bus']), true],
   ['set_send', 'Create, change or remove a send from a channel to a bus.', obj({ channel: CH, bus: S('Name or id of the bus'), gain_db: N('Send level in dB'), pre_fader: B(''), mute: B(''), remove: B('true removes the send') }, ['channel', 'bus']), true],
-  ['write_automation', 'Write automation points, replacing the points in that time span. gain in dB, pan -100 to 100, plug-in parameters 0 to 1. The curve is linear between points: set two points close together for a step.', obj({
+  ['write_automation', 'Write automation points, replacing the points in that time span. gain is the level in dB the fader should have at that time (same scale as gain_db, so the current gain_db means no change), pan -100 to 100, plug-in parameters 0 to 1. The curve is linear between points: set two points close together for a step.', obj({
     ...TARGET, points: list(obj({ sec: N('Time in seconds'), bar: N('Or: start of this bar'), value: N('Value') }, ['value'])),
   }, ['channel', 'target', 'points']), true],
   ['clear_automation', 'Remove all automation points of one target.', obj(TARGET, ['channel', 'target']), true],

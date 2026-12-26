@@ -57,7 +57,7 @@ const step = async (name, fn) => { try { const v = await fn(); console.log(`ok $
 // Work in another window, as the user does in Moonmix: REAPER then sets its media offline.
 const other = spawn('xterm', [], { stdio: 'ignore' });
 process.on('exit', () => other.kill());
-const offline = async () => { for (let i = 0; i < 60; i++) { if (Number(readFileSync('/tmp/length.txt', 'utf8') || 1) === 0) return; await sleep(250); } throw new Error('the media stayed online'); };
+const offline = async () => { for (let i = 0; i < 60; i++) { if (Number(readFileSync('/tmp/length.txt', 'utf8') || 1) === 0) return; if (i % 12 === 11) execFileSync('sh', ['-c', 'xdotool search --onlyvisible --class xterm windowfocus || true']); await sleep(250); } throw new Error('the media stayed online'); };
 await step('media go offline in the background', offline);
 await step('status', async () => console.log(await daw.status()));
 const first = await step('overview', () => daw.overview()), ids = first.channels.map((c) => c.id), [bass, vocal] = ids;
@@ -73,6 +73,31 @@ const loud = async (which = ids) => {
 const near = (a, b) => assert.ok(Math.abs(a - b) < 0.3, `${a} is not ${b}`);
 const before = await step('measure all tracks', loud);
 await step('measure again', async () => (await loud()).forEach((v, i) => near(v, before[i])));
+await step('automation changes only its span', async () => {
+  const at = async (startSec, stopSec, id) => { const to = join(work, `r${n++}`); mkdirSync(to); return (await measureFiles(await daw.render({ ids: [id], startSec, stopSec, dir: to }), { timeline: false }))[0].lufs_integrated; };
+  const id = bass;
+  await daw.setMix([{ id, gain_db: -6 }], 'Levels');
+  const level = await at(0, 6, id);
+  // Twice: REAPER makes the envelope the first time.
+  for (const up of [3, 2]) {
+    await daw.writeAutomation(id, { what: 'gain' }, [{ sec: 2, value: -6 + up }, { sec: 4, value: -6 + up }], 'Chorus');
+    near(await at(2, 4, id), level + up); near(await at(0, 1.9, id), level); near(await at(4.1, 6, id), level);
+  }
+  const gain = async () => (await daw.overview()).channels.find((c) => c.id === id).gain_db;
+  assert.equal(await gain(), -6);
+  await daw.clearAutomation(id, { what: 'gain' });
+  near(await at(0, 6, id), level);
+  assert.equal(await gain(), -6);
+  await daw.setMix([{ id, gain_db: 0, pan: 40 }], 'Levels');
+  const sides = async (a, b) => { const to = join(work, `r${n++}`); mkdirSync(to); return (await measureFiles(await daw.render({ ids: [id], startSec: a, stopSec: b, dir: to }), { timeline: false }))[0].left_minus_right_db ?? 0; };
+  const pan = await sides(0, 6);
+  await daw.writeAutomation(id, { what: 'pan' }, [{ sec: 2, value: 0 }, { sec: 4, value: 0 }], 'Pan');
+  console.log('left minus right', pan, await sides(0, 1.9), await sides(2, 4), await sides(4.1, 6));
+  assert.ok(pan < -1); near(await sides(2, 4), 0); near(await sides(0, 1.9), pan);
+  await daw.clearAutomation(id, { what: 'pan' });
+  near(await sides(0, 6), pan);
+  await daw.setMix([{ id, pan: 0 }], 'Levels');
+});
 const h = new History();
 await step('history begins', () => h.begin(daw));
 await sleep(300);
