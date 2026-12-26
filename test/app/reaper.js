@@ -1,0 +1,89 @@
+// Tries the bridge in a real REAPER on Linux. Usage: node test/app/reaper.js <folder with the reaper program>
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { appendFileSync, existsSync, readFileSync, readdirSync, renameSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { ReaperDaw, defaultReaperDir, installBridge } from '../../src/daw/reaper.js';
+import { History } from '../../src/history.js';
+import { measureFiles } from '../../src/measure.js';
+import { writeWav } from '../../src/wav.js';
+
+const dir = resolve(process.argv[2]), work = mkdtempSync(join(tmpdir(), 'mm-reaper-')), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const tone = (hz, amp) => { const x = Float32Array.from({ length: 48000 * 6 }, (_, i) => Math.sin(2 * Math.PI * hz * i / 48000) * amp); return [x, x]; };
+const track = (name, file) => `  <TRACK\n    NAME ${name}\n    <ITEM\n      POSITION 0\n      LENGTH 6\n      <SOURCE WAVE\n        FILE "${file}"\n      >\n    >\n  >\n`;
+for (const [n, hz, a] of [['a', 200, 0.3], ['b', 2000, 0.1]]) writeFileSync(join(work, `${n}.wav`), writeWav(tone(hz, a), 48000));
+writeFileSync(join(work, 'Song.rpp'), `<REAPER_PROJECT 0.1 "7.0" 1\n  SAMPLERATE 48000 0 0\n  TEMPO 120 4 4\n${track('Bass', join(work, 'a.wav'))}${track('Vocal', join(work, 'b.wav'))}>\n`);
+assert.ok(process.env.CI, 'This sets up REAPER in the home folder, so it runs only on the build servers.');
+const config = defaultReaperDir();
+mkdirSync(config, { recursive: true });
+writeFileSync(join(config, 'reaper.ini'), '[REAPER]\n');
+installBridge(config);
+appendFileSync(join(config, 'Scripts/__startup.lua'), `
+local last
+local function look()
+  local now = tostring(reaper.Undo_CanUndo2(0)) .. ' | redo ' .. tostring(reaper.Undo_CanRedo2(0))
+  if now ~= last then last = now local f = io.open('/tmp/undo.txt', 'a') f:write(now .. '\\n') f:close() end
+  local hand = io.open('/tmp/hand.txt') -- What the user does with the mouse: turns down the first track.
+  if hand then
+    local v = tonumber(hand:read('a')) hand:close() os.remove('/tmp/hand.txt')
+    reaper.Undo_BeginBlock2(0) reaper.SetMediaTrackInfo_Value(reaper.GetTrack(0, 0), 'D_VOL', v) reaper.Undo_EndBlock2(0, 'Adjust track volume', -1)
+  end
+  local s = io.open('/tmp/selected.txt', 'w')
+  local t = reaper.GetSelectedTrack2(0, 0, true)
+  local _, name = '', '' if t then _, name = reaper.GetTrackName(t) end
+  s:write(reaper.CountSelectedTracks2(0, true) .. ' ' .. name) s:close()
+  reaper.defer(look)
+end
+reaper.SetOnlyTrackSelected(reaper.GetTrack(0, 1))
+look()`);
+const byHand = (volume) => { writeFileSync('/tmp/hand.part', String(volume)); renameSync('/tmp/hand.part', '/tmp/hand.txt'); };
+const reaper = spawn(join(dir, 'reaper'), ['-nosplash', '-newinst', join(work, 'Song.rpp')], { stdio: 'inherit' });
+process.on('exit', () => reaper.kill('SIGKILL'));
+const windows = () => { try { return execFileSync('xdotool', ['search', '--onlyvisible', '--name', '.'], { encoding: 'utf8' }).trim().split('\n').map((id) => `${id} ${execFileSync('xdotool', ['getwindowname', id], { encoding: 'utf8' }).trim()}`); } catch { return []; } };
+
+const daw = new ReaperDaw({ reaperDir: config });
+for (let i = 0; i < 60 && !daw.alive(); i++) {
+  await sleep(1000);
+  if (i % 5 === 4) { console.log(windows().join(' | ')); for (const w of windows()) if (!/Song/.test(w)) try { execFileSync('xdotool', ['windowfocus', '--sync', w.split(' ')[0], 'key', i % 10 === 4 ? 'Escape' : 'Return']); } catch { /* gone */ } }
+}
+assert.ok(daw.alive(), `REAPER did not start the bridge. Windows: ${windows()}`);
+const step = async (name, fn) => { try { const v = await fn(); console.log(`ok ${name}`); return v; } catch (e) { console.log(`NOT OK ${name}: ${e.message}`); process.exitCode = 1; } };
+
+await step('status', async () => console.log(await daw.status()));
+const first = await step('overview', () => daw.overview()), ids = first.channels.map((c) => c.id), [bass, vocal] = ids;
+assert.deepEqual(first.channels.map((c) => c.name), ['Bass', 'Vocal', 'MASTER']);
+let n = 0;
+const loud = async (which = ids) => {
+  const to = join(work, `r${n++}`);
+  mkdirSync(to);
+  const files = await daw.render({ ids: which, startSec: 0, stopSec: 6, dir: to });
+  if (!files.every((f) => existsSync(f))) console.log(readdirSync(to), windows());
+  return (await measureFiles(files, { timeline: false })).map((m) => { if (m.error) throw new Error(m.error); return m.lufs_integrated; });
+};
+const near = (a, b) => assert.ok(Math.abs(a - b) < 0.3, `${a} is not ${b}`);
+const before = await step('measure all tracks', loud);
+await step('measure again', async () => (await loud()).forEach((v, i) => near(v, before[i])));
+const h = new History();
+await step('history begins', () => h.begin(daw));
+await sleep(300);
+await step('levels', async () => { await daw.setMix([{ id: bass, gain_db: -6 }, { id: vocal, pan: -20 }], 'Levels'); await h.add(daw, { tool: 'x' }); near((await loud([bass]))[0], before[0] - 6); });
+const bus = await step('bus, output, send', async () => { const { id } = await daw.createBus('Bus', 'Bus'); await daw.routeOutput(bass, id); await daw.setSend(vocal, id, { gain_db: -10 }, 'Send'); await daw.overview(); return id; });
+await step('render through a bus', async () => near((await loud([bus]))[0] > -60 ? 0 : 1, 0));
+await step('list plug-ins', async () => { const found = (await daw.listPlugins({ search: 'reaeq' })); assert.ok(found.length); console.log(found); });
+const slot = await step('load a plug-in', async () => (await daw.insertPlugin(vocal, 'ReaComp')).slot);
+await step('its controls', async () => { const p = (await daw.params(vocal, slot)).find((x) => /thresh/i.test(x.name)); console.log(await daw.setParams(vocal, slot, [{ id: p.id, to: '-20 dB' }]), p); });
+await step('bypass, move, presets', async () => { await daw.bypassPlugin(vocal, slot, true); await daw.insertPlugin(vocal, 'ReaEQ'); await daw.movePlugin(vocal, slot, 1); console.log(await daw.presets(vocal, slot)); });
+await step('automation of fader', () => daw.writeAutomation(vocal, { what: 'gain' }, [{ sec: 0, value: 0 }, { sec: 3, value: -12 }], 'Fader'));
+await step('automation of pan', () => daw.writeAutomation(vocal, { what: 'pan' }, [{ sec: 0, value: 0 }, { sec: 3, value: 50 }], 'Pan'));
+await step('automation of master', () => daw.writeAutomation('master', { what: 'gain' }, [{ sec: 0, value: 0 }, { sec: 3, value: -3 }], 'Master'));
+await step('clear automation', () => daw.clearAutomation(vocal, { what: 'gain' }));
+await step('save a state', async () => { await h.add(daw, { tool: 'y' }); byHand(0.25); await sleep(1500); await h.name(daw, 'Mine'); assert.deepEqual(h.points.map((p) => p.saved ?? p.kind), ['raw', 'step', 'step', 'Mine']); });
+const mine = await step('measure it', () => loud([bass]));
+await step('back to raw', async () => { await h.go(daw, 0); (await loud()).forEach((v, i) => near(v, before[i])); assert.equal((await daw.overview()).channels.length, 3); });
+await step('forward to the saved state', async () => { await h.go(daw, h.points.length - 1); assert.equal(h.points[h.pos].saved, 'Mine'); assert.equal((await daw.overview()).channels.length, 4); near((await loud([bass]))[0], mine[0]); near(mine[0], before[0] - 12); });
+await step('selection stays as it was', () => assert.equal(readFileSync('/tmp/selected.txt', 'utf8'), '1 Vocal'));
+rmSync(work, { recursive: true, force: true });
+console.log(readFileSync('/tmp/undo.txt', 'utf8'), h.points);
+console.log(process.exitCode ? 'REAPER has problems' : 'REAPER OK');
+process.exit();

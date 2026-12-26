@@ -1,5 +1,5 @@
 #!/bin/bash
-# Waits until Windows and one of the two Macs are built and tested. Usage: wait.sh <run id> <attempt>
+# Waits until Windows, the REAPER test and one of the two Macs are done. Usage: wait.sh <run id> <attempt>
 # A build that ran and failed stops the release; a Mac that is still waiting for a computer does not.
 set -euo pipefail
 while true; do
@@ -8,7 +8,7 @@ while true; do
     if [ "$name" != release ] && [ "$status" = completed ] && [ "$conclusion" != success ] && [ "$steps" != 0 ]; then echo "$name failed"; exit 1; fi
   done <<< "$jobs"
   mac=$(awk '$1 ~ /^mac/ && $3 == "success" { print $1; exit }' <<< "$jobs")
-  if [ -n "$mac" ] && grep -q '^windows completed success' <<< "$jobs"; then echo "Using $mac"; echo "mac=$mac" >> "$GITHUB_OUTPUT"; exit 0; fi
+  if [ -n "$mac" ] && grep -q '^windows completed success' <<< "$jobs" && grep -q '^reaper completed success' <<< "$jobs"; then echo "Using $mac"; echo "mac=$mac" >> "$GITHUB_OUTPUT"; exit 0; fi
   if [ -z "$mac" ] && [ "$(grep -c '^mac.* completed' <<< "$jobs")" = 2 ]; then echo "No Mac was free"; exit 1; fi
   sleep 20
 done

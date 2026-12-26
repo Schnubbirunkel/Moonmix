@@ -173,6 +173,13 @@ local function seek(target, probe)
   return best.n, probe(best.n), close()
 end
 
+-- REAPER wants a real track in SetOnlyTrackSelected, so an empty selection is made by hand.
+local function select(tracks)
+  r.SetTrackSelected(r.GetMasterTrack(0), false)
+  for i = 0, r.CountTracks(0) - 1 do r.SetTrackSelected(r.GetTrack(0, i), false) end
+  for _, t in ipairs(tracks) do r.SetTrackSelected(t, true) end
+end
+
 local function envelope(t, target)
   if target.what == 'param' then
     local env = r.GetFXEnvelope(t, fxIndex(t, target.slot), tonumber(target.param), true)
@@ -186,12 +193,11 @@ local function envelope(t, target)
   -- REAPER makes the envelope when it is first shown.
   local selected = {}
   for i = 0, r.CountSelectedTracks2(0, true) - 1 do selected[#selected + 1] = r.GetSelectedTrack2(0, i, true) end
-  r.SetOnlyTrackSelected(t)
+  select({ t })
   r.Main_OnCommand(command, 0)
   env = r.GetTrackEnvelopeByName(t, name)
   if not env then r.Main_OnCommand(command, 0); env = r.GetTrackEnvelopeByName(t, name) end
-  r.SetTrackSelected(t, false)
-  for _, x in ipairs(selected) do r.SetTrackSelected(x, true) end
+  select(selected)
   if not env then error('REAPER did not create the envelope') end
   return env
 end
@@ -200,7 +206,7 @@ end
 local cmd = {}
 function cmd.status()
   local _, path = r.EnumProjects(-1)
-  return { session = (path or ''):match('([^/\\]+)%.[rR][pP][pP]$') or 'Untitled', id = RUN .. (path or ''), version = r.GetAppVersion(), protocol = 2 }
+  return { session = (path or ''):match('([^/\\]+)%.[rR][pP][pP]$') or 'Untitled', id = RUN .. (path or ''), version = r.GetAppVersion(), protocol = 3 }
 end
 function cmd.overview()
   local out = { channels = array(), markers = array(), tempo = r.Master_GetTempo(), length_s = r.GetProjectLength(0), name = cmd.status().session, daw = 'REAPER' }
@@ -414,16 +420,16 @@ function cmd.render(a)
   end
   local ok, err = pcall(function()
     r.PreventUIRefresh(1)
-    r.SetOnlyTrackSelected(nil)
-    local stems, master = 0, false
+    local stems, master = {}, false
     for _, id in ipairs(a.ids) do
-      if id == 'master' then master = true else r.SetTrackSelected(track(id), true); stems = stems + 1 end
+      if id == 'master' then master = true else stems[#stems + 1] = track(id) end
     end
-    if stems > 0 then go(2, 'mm-$tracknumber') end
+    select(stems)
+    -- 3 means stems without the master; 2 alone renders nothing.
+    if #stems > 0 then go(3, 'mm-$tracknumber') end
     if master then go(0, 'mm-master') end
   end)
-  r.SetOnlyTrackSelected(nil)
-  for _, t in ipairs(selected) do r.SetTrackSelected(t, true) end
+  select(selected)
   for _, k in ipairs(numbers) do r.GetSetProjectInfo(0, k, saved[k], true) end
   for _, k in ipairs(strings) do r.GetSetProjectInfo_String(0, k, saved[k], true) end
   r.PreventUIRefresh(-1)
@@ -439,7 +445,11 @@ function cmd.checkpoint()
   local n = serial(r.Undo_CanUndo2(0))
   if n then return n end
   counter = counter + 1
-  r.Undo_OnStateChangeEx2(0, PREFIX .. counter .. ' Start', -1, -1)
+  -- REAPER only notes an undo step if something changed: here, a note of ours on the master track.
+  r.Undo_BeginBlock2(0)
+  r.GetSetMediaTrackInfo_String(r.GetMasterTrack(0), 'P_EXT:moonmix', RUN .. '-' .. counter, true)
+  r.Undo_EndBlock2(0, PREFIX .. counter .. ' Start', -1)
+  if serial(r.Undo_CanUndo2(0)) ~= counter then error('REAPER did not note an undo step. Is undo switched off in its preferences?', 0) end
   return counter
 end
 function cmd.locate()

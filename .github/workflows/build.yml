@@ -48,6 +48,23 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: 'moonmix-${{ matrix.name }}', path: 'dist/Moonmix-*.*', if-no-files-found: error }
   # A new version number in package.json, with notes in docs/release, becomes a release.
+  # The bridge in a real REAPER.
+  reaper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { REAPER: reaper780_linux_x86_64.tar.xz }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/cache@v4
+        with: { path: download, key: '${{ env.REAPER }}' }
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -yqq xvfb xdotool libgtk-3-0 libasound2t64 openbox >/dev/null
+          mkdir -p download reaper-app
+          [ -f "download/$REAPER" ] || curl -fsSL "https://www.reaper.fm/files/7.x/$REAPER" -o "download/$REAPER"
+          tar xJf "download/$REAPER" -C reaper-app --strip-components=1
+      - run: xvfb-run -a bash -c 'openbox & node test/app/reaper.js reaper-app/REAPER'
   # It does not wait for both Macs, so it watches the build itself.
   release:
     runs-on: ubuntu-latest
@@ -57,7 +74,7 @@ jobs:
     env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
     steps:
       - uses: actions/checkout@v4
-      - name: Wait for Windows and one Mac
+      - name: Wait for Windows, REAPER and one Mac
         id: wait
         timeout-minutes: 60
         run: bash .github/wait.sh "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
