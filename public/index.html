@@ -46,7 +46,7 @@
       <div id="saved"></div><p id="saved-note" class="note"></p>
       <details><summary data-t="all_steps"></summary><ol id="steps"></ol></details>
     </div>
-    <button id="save-state" data-t="save_state" hidden></button>
+    <div id="keep" class="row" hidden><button id="save-state" data-t="save_state"></button><button id="save-preset" data-t="save_preset"></button><button id="use-preset" data-t="use_preset"></button></div>
     <div id="channels"></div>
     <button id="measure" data-t="measure"></button>
   </section>
@@ -67,6 +67,28 @@
     <p data-t="save_help"></p>
     <input id="save-name" maxlength="60" required autocomplete="off">
     <menu class="turned"><button value="save" class="main" data-t="save"></button><button value="cancel" class="quiet" formnovalidate data-t="cancel"></button></menu>
+  </form>
+</dialog>
+<dialog id="preset-dialog">
+  <form method="dialog">
+    <h2 data-t="save_preset"></h2>
+    <p data-t="preset_help"></p>
+    <input id="preset-name" maxlength="60" required autocomplete="off">
+    <label class="check"><input type="checkbox" id="preset-mix"><span data-t="preset_mix"></span></label>
+    <label class="check"><input type="checkbox" id="preset-master"><span data-t="preset_master"></span></label>
+    <fieldset id="preset-plugins"><legend data-t="preset_plugins"></legend><p data-t="preset_plugins_help"></p><div id="preset-list"></div></fieldset>
+    <menu class="turned"><button value="save" class="main" data-t="save"></button><button value="cancel" class="quiet" formnovalidate data-t="cancel"></button></menu>
+  </form>
+</dialog>
+<dialog id="use-dialog">
+  <form method="dialog">
+    <h2 data-t="use_preset"></h2>
+    <div class="line"><select id="use-name"></select><button type="button" id="use-delete" class="quiet" data-t="preset_delete"></button></div>
+    <p id="use-note" class="note"></p>
+    <label class="check" id="use-mix-row"><input type="checkbox" id="use-mix"><span data-t="preset_mix"></span></label>
+    <div id="use-map"></div>
+    <label class="check" id="use-master-row"><input type="checkbox" id="use-master"><span data-t="preset_master"></span></label>
+    <menu class="turned"><button value="use" class="main" id="use-go" data-t="preset_apply"></button><button value="cancel" class="quiet" formnovalidate data-t="cancel"></button></menu>
   </form>
 </dialog>
 <dialog id="lose-dialog">

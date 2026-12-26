@@ -36,7 +36,11 @@ function add(e) {
   let box;
   if (e.type === 'user') box = el('div', 'user', e.text);
   else if (e.type === 'text') { box = el('div', 'text'); box.raw = e.text; markdown(box, e.text); } else if (e.type === 'error') box = el('div', 'error', problem(e.error));
-  else if (e.type === 'lost') box = el('div', 'tool', e.names.map((n) => fill('state_lost', { n })).join(' '));
+  else if (e.type === 'preset') {
+    box = el('div', 'text');
+    box.append(el('p', '', t('preset_done')));
+    if (e.problems.length) { const items = el('ul'); items.append(...e.problems.map((p) => el('li', '', `${p.channel}, ${p.what}: ${problem(p.error)}`))); box.append(el('p', '', t('preset_problems')), items); }
+  } else if (e.type === 'lost') box = el('div', 'tool', e.names.map((n) => fill('state_lost', { n })).join(' '));
   else if (e.type === 'stopped') box = el('div', 'tool', t('stopped'));
   else if (e.type === 'tool') {
     const open = [...log.querySelectorAll('.tool.start')].findLast((x) => x.name === e.name);
@@ -61,7 +65,7 @@ function onText(e) {
 const num = (v, unit) => (v === null || v === undefined ? '–' : `${v.toLocaleString(lang, { maximumFractionDigits: 1 })} ${unit}`);
 function drawSession() {
   $('#session-name').textContent = session?.name ?? t('no_session');
-  $('#save-state').hidden = !session;
+  $('#keep').hidden = !session;
   $('#session-info').textContent = session ? `${session.tempo} ${t('bpm')}, ${Math.floor(session.length_s / 60)}:${String(Math.round(session.length_s % 60)).padStart(2, '0')}` : '';
   $('#channels').replaceChildren(...(session?.channels ?? []).map((c) => {
     const m = measured.get(c.name), row = el('div', `channel ${c.kind}${c.mute ? ' off' : ''}`);
@@ -122,7 +126,8 @@ function running() {
   $('#stop').hidden = !state.running;
   for (const b of document.querySelectorAll('#send, #actions button, #daw button, #provider, #advise, #measure, #open-settings')) b.disabled = state.running;
   $('#measure').disabled ||= measuring || moving;
-  $('#save-state').disabled = state.running || measuring || moving;
+  for (const b of $('#keep').children) b.disabled = state.running || measuring || moving;
+  $('#use-preset').hidden = !state.presets.length;
   $('#send').disabled ||= moving;
   for (const b of $('#actions').children) if (b.localName === 'button') b.disabled ||= moving;
   drawHistory();
@@ -181,6 +186,105 @@ function ask(id) {
   d.showModal();
   return new Promise((r) => d.addEventListener('close', () => r(d.returnValue), { once: true }));
 }
+/** Before anything is changed from an earlier state: may the saved states after it go? */
+async function clearWay() {
+  const ahead = savedAhead();
+  if (!ahead) return true;
+  $('#lose-title').textContent = fill('lose_title', { n: ahead.saved });
+  $('#lose-jump').textContent = fill('lose_jump', { n: ahead.saved });
+  const answer = await ask('#lose-dialog');
+  if (answer !== 'jump') return answer === 'anyway';
+  await goTo(state.history.points.indexOf(ahead));
+  return !savedAhead(); // If it did not work, the reason is in the conversation.
+}
+
+/* ---------- Presets ---------- */
+const toggle = (text, checked) => { const row = el('label', 'check'), box = el('input'); box.type = 'checkbox'; box.checked = checked; row.append(box, el('span', '', text)); return [row, box]; };
+async function savePreset() {
+  await loadSession(); // The plug-ins as they are now.
+  if (!session) return;
+  const marks = state.history?.marks, boxes = [], mix = $('#preset-mix'), master = $('#preset-master');
+  $('#preset-name').value = session.name;
+  $('#preset-name').setAttribute('aria-label', t('save_name'));
+  mix.checked = marks?.mix != null || marks?.master == null;
+  master.checked = marks?.master != null || marks?.mix == null;
+  const groups = session.channels.map((c) => {
+    const items = c.inserts.filter((i) => !i.instrument).map((i) => { const [row, box] = toggle(i.plugin, true); boxes.push({ box, key: `${c.id}/${i.slot}` }); return row; });
+    return { c, nodes: items.length ? [el('b', '', c.name), ...items] : [] };
+  });
+  const show = () => {
+    const nodes = groups.filter(({ c }) => (c.kind === 'master' ? master : mix).checked).flatMap((g) => g.nodes);
+    $('#preset-list').replaceChildren(...nodes);
+    $('#preset-plugins').hidden = !nodes.length;
+    $('#preset-dialog .main').disabled = !mix.checked && !master.checked;
+  };
+  mix.onchange = master.onchange = show;
+  show();
+  const answer = ask('#preset-dialog');
+  $('#preset-name').select();
+  if (await answer !== 'save') return;
+  try { await api('POST', 'preset-save', { name: $('#preset-name').value, mix: mix.checked, master: master.checked, without: boxes.filter((b) => !b.box.checked).map((b) => b.key) }); } catch (e) { fail(e); }
+}
+async function usePreset() {
+  const names = $('#use-name'), note = $('#use-note'), go = $('#use-go'), mix = $('#use-mix'), master = $('#use-master');
+  let picks = [], turn = 0;
+  const check = () => {
+    const chosen = picks.map((p) => p.value).filter((v) => v && v !== 'new'), twice = mix.checked && new Set(chosen).size < chosen.length;
+    $('#use-map').hidden = !mix.checked;
+    note.textContent = twice ? t('preset_twice') : '';
+    note.classList.toggle('bad', twice);
+    go.disabled = twice || !(mix.checked || master.checked);
+  };
+  const show = async () => {
+    const mine = ++turn;
+    go.disabled = true; picks = [];
+    $('#use-map').replaceChildren();
+    note.classList.remove('bad'); note.textContent = t('loading');
+    let plan;
+    try { plan = await api('POST', 'preset-plan', { name: names.value }); } catch (e) { if (mine === turn) { note.classList.add('bad'); note.textContent = problem(e.message); $('#use-mix-row').hidden = $('#use-master-row').hidden = true; } return; }
+    if (mine !== turn) return;
+    const has = (kind) => plan.channels.some((c) => (c.kind === 'master') === kind);
+    $('#use-mix-row').hidden = !(mix.checked = has(false));
+    $('#use-master-row').hidden = !(master.checked = has(true));
+    picks = plan.channels.map((c, i) => {
+      if (c.kind === 'master') return { value: 'master' };
+      const s = el('select'), option = (value, text) => { const o = el('option', '', text); o.value = value; s.append(o); };
+      option('', t('preset_skip'));
+      if (c.kind === 'bus') option('new', t('preset_new_bus'));
+      for (const x of plan.targets) option(x.id, x.name);
+      s.value = plan.map[i];
+      s.onchange = check;
+      const row = el('label');
+      row.append(el('span', '', c.name), s, ...(c.plugins.length ? [el('small', '', c.plugins.join(' · '))] : []));
+      $('#use-map').append(row);
+      return s;
+    });
+    note.textContent = '';
+    check();
+  };
+  const fillNames = () => { names.replaceChildren(...state.presets.map((p) => { const o = el('option', '', p.name); o.value = p.name; return o; })); };
+  names.onchange = show;
+  mix.onchange = master.onchange = check;
+  $('#use-delete').textContent = t('preset_delete');
+  $('#use-delete').onclick = async (e) => {
+    // The second click deletes, so that a slip does not.
+    if (e.target.dataset.sure !== names.value) { e.target.dataset.sure = names.value; e.target.textContent = t('preset_delete_sure'); return; }
+    delete e.target.dataset.sure;
+    e.target.textContent = t('preset_delete');
+    try { state.presets = (await api('POST', 'preset-delete', { name: names.value })).presets; } catch (x) { note.textContent = problem(x.message); return; }
+    running();
+    if (!state.presets.length) return $('#use-dialog').close('cancel');
+    fillNames(); void show();
+  };
+  names.addEventListener('change', () => { delete $('#use-delete').dataset.sure; $('#use-delete').textContent = t('preset_delete'); });
+  names.setAttribute('aria-label', t('use_preset'));
+  delete $('#use-delete').dataset.sure;
+  fillNames();
+  const answer = ask('#use-dialog');
+  void show();
+  if (await answer !== 'use' || !await clearWay()) return;
+  try { await api('POST', 'preset-apply', { name: names.value, map: picks.map((p) => p.value), mix: mix.checked, master: master.checked }); } catch (e) { fail(e); }
+}
 async function saveState() {
   const names = state.history?.points.map((p) => p.saved) ?? [], field = $('#save-name');
   let name = t('my_state');
@@ -209,14 +313,7 @@ function redraw() {
 }
 async function send(text) {
   if (!text.trim() || state.running || moving) return;
-  const ahead = state.settings.mode === 'edit' && savedAhead();
-  if (ahead) {
-    $('#lose-title').textContent = fill('lose_title', { n: ahead.saved });
-    $('#lose-jump').textContent = fill('lose_jump', { n: ahead.saved });
-    const answer = await ask('#lose-dialog');
-    if (answer === 'jump') await goTo(state.history.points.indexOf(ahead)); else if (answer !== 'anyway') return;
-    if (answer === 'jump' && savedAhead()) return; // It did not work; the reason is in the conversation.
-  }
+  if (state.settings.mode === 'edit' && !await clearWay()) return;
   try { await api('POST', 'chat', { text }); if ($('#text').value === text) $('#text').value = ''; } catch (e) { fail(e); }
 }
 async function save(changes) { try { state = await api('POST', 'settings', changes); redraw(); } catch (e) { fail(e); redraw(); } }
@@ -253,6 +350,8 @@ for (const b of $('#daw').children) b.onclick = async () => { measured.clear(); 
 for (const b of $('#marks').children) b.onclick = () => goTo(state.history.marks[b.dataset.mark]);
 for (const b of document.querySelectorAll('.walk button')) b.onclick = () => { const { pos, points } = state.history; void goTo({ first: 0, back: pos - 1, next: pos + 1, last: points.length - 1 }[b.dataset.go]); };
 $('#save-state').onclick = saveState;
+$('#save-preset').onclick = savePreset;
+$('#use-preset').onclick = usePreset;
 $('#measure').onclick = async () => { measuring = true; running(); try { await api('POST', 'measure'); } catch (e) { fail(e); } measuring = false; running(); };
 let drags = 0;
 const hasFiles = (e) => e.dataTransfer?.types.includes('Files');
@@ -381,7 +480,7 @@ let refresh;
 const events = new EventSource(`/api/events?token=${token}`);
 events.onmessage = ({ data }) => {
   const e = JSON.parse(data);
-  if (e.type === 'update') { state.update = e.update; drawUpdate(); } else if (e.type === 'text') { state.log.push(e); onText(e); } else if (e.type === 'running') { state.running = e.running; if (e.history) state.history = e.history; running(); } else if (e.type === 'measured') { for (const r of e.rows) measured.set(r.name, r); drawSession(); } else if (e.type === 'session_changed') { state.history = e.history; drawHistory(); for (const m of measured.values()) m.stale = true; clearTimeout(refresh); refresh = setTimeout(loadSession, 1200); } else add(e);
+  if (e.type === 'presets') { state.presets = e.presets; running(); } else if (e.type === 'update') { state.update = e.update; drawUpdate(); } else if (e.type === 'text') { state.log.push(e); onText(e); } else if (e.type === 'running') { state.running = e.running; if (e.history) state.history = e.history; running(); } else if (e.type === 'measured') { for (const r of e.rows) measured.set(r.name, r); drawSession(); } else if (e.type === 'session_changed') { state.history = e.history; drawHistory(); for (const m of measured.values()) m.stale = true; clearTimeout(refresh); refresh = setTimeout(loadSession, 1200); } else add(e);
 };
 let lost = false;
 events.onerror = () => { lost = true; };

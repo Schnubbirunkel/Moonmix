@@ -23,6 +23,12 @@ Moonmix remembers every step of the AI. **Raw**, **Mix** and **Master** switch d
 
 If you have changed something yourself after the AI, **Save state** keeps it under a name of your own. From there you can jump to "Raw" and back again with one click. Saved states are part of the DAW's undo history: if you change something from an earlier state, they are lost. Moonmix asks before the AI does that.
 
+## Presets
+
+**Save as preset** keeps a finished mix, a master or both for other songs: levels, pans, buses, sends and plug-ins with their settings. Automation and instruments stay out, and you can leave out single plug-ins. **Use preset** matches the tracks by name, and you can change every match. A plug-in that is already on the track gets the saved settings; otherwise it is added. "Back" takes everything out again.
+
+REAPER saves plug-ins completely. LUNA only hands out the positions of the controls, so loaded samples or impulse responses are not part of the preset there. A preset works in the DAW it was made in.
+
 ## Download
 
 Both apps are on the [release page](https://github.com/Schnubbirunkel/Moonmix/releases/latest). Moonmix must run on the same computer as your DAW and needs LUNA 3.1.4 or newer, or REAPER 6.37 or newer.

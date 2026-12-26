@@ -206,7 +206,7 @@ end
 local cmd = {}
 function cmd.status()
   local _, path = r.EnumProjects(-1)
-  return { session = (path or ''):match('([^/\\]+)%.[rR][pP][pP]$') or 'Untitled', id = RUN .. (path or ''), version = r.GetAppVersion(), protocol = 4 }
+  return { session = (path or ''):match('([^/\\]+)%.[rR][pP][pP]$') or 'Untitled', id = RUN .. (path or ''), version = r.GetAppVersion(), protocol = 5 }
 end
 function cmd.overview()
   local out = { channels = array(), markers = array(), tempo = r.Master_GetTempo(), length_s = r.GetProjectLength(0), name = cmd.status().session, daw = 'REAPER' }
@@ -362,6 +362,64 @@ function cmd.setParams(a)
       out[#out + 1] = { param = name, before = before, now = shown(), warning = warning }
     end
     return out
+  end)
+end
+-- A plug-in with everything it stores, as REAPER writes it into a project. Without its automation, which belongs to the song.
+function cmd.savePlugin(a)
+  local t = track(a.id)
+  local fx = fxIndex(t, a.slot)
+  local ok, chunk = r.GetTrackStateChunk(t, '', false)
+  if not ok then error('REAPER did not hand out the settings') end
+  local depth, chain, n, skip, out = 0, false, -1, nil, {}
+  for line in chunk:gmatch('[^\r\n]+') do
+    local word = line:match('^%s*(%S*)') or ''
+    local opens, closes = word:sub(1, 1) == '<', word == '>'
+    if opens then depth = depth + 1 end
+    if depth == 2 and word == '<FXCHAIN' then chain = true
+    elseif chain then
+      if depth == 2 and word == 'BYPASS' then n = n + 1 end
+      if depth == 2 and closes then break end
+      if opens and depth == 3 and (word == '<PARMENV' or word == '<PROGRAMENV') then skip = true end
+      if n == fx and not skip and word ~= 'FXID' then out[#out + 1] = line end
+      if closes and depth == 3 then skip = nil end
+    end
+    if closes then depth = depth - 1 end
+  end
+  if #out == 0 then error('REAPER did not hand out the settings') end
+  local known, name = r.TrackFX_GetNamedConfigParm(t, fx, 'original_name')
+  if not known then _, name = r.TrackFX_GetFXName(t, fx, '') end
+  return { chunk = table.concat(out, '\n'), name = name }
+end
+local function installed(name)
+  local function bare(s) return (s:gsub('%s*%(%d+ out%)$', '')) end
+  local i = 0
+  while true do
+    local ok, other = r.EnumInstalledFX(i)
+    if not ok then return false end
+    if bare(other) == bare(name) then return true end
+    i = i + 1
+  end
+end
+-- Puts a saved plug-in on a track: in place of `slot` if given, else after the others.
+function cmd.loadPlugin(a)
+  if not installed(a.name) then error('not_installed', 0) end -- REAPER would stop and ask.
+  return edit('Preset', function()
+    local t = track(a.id)
+    local dir, name = r.GetResourcePath() .. '/FXChains', 'Moonmix-' .. RUN .. '.RfxChain'
+    r.RecursiveCreateDirectory(dir, 0)
+    local f = io.open(dir .. '/' .. name, 'wb')
+    if not f then error('The FXChains folder of REAPER cannot be written') end
+    f:write(a.chunk, '\n') f:close()
+    local before = r.TrackFX_GetCount(t)
+    r.TrackFX_AddByName(t, name, false, -1)
+    os.remove(dir .. '/' .. name)
+    if r.TrackFX_GetCount(t) ~= before + 1 then error('REAPER could not load the plug-in') end
+    local to = a.slot and fxIndex(t, a.slot) or nil
+    if to then
+      r.TrackFX_Delete(t, to)
+      if to < before - 1 then r.TrackFX_CopyToTrack(t, before - 1, t, to, true) end
+    end
+    return { slot = r.TrackFX_GetFXGUID(t, to or before) }
   end)
 end
 function cmd.presets(a)

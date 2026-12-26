@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const BRIDGE = new URL('../../reaper/moonmix_bridge.lua', import.meta.url);
-const PROTOCOL = 4; // As in moonmix_bridge.lua.
+const PROTOCOL = 5; // As in moonmix_bridge.lua.
 const START = '-- Moonmix start', END = '-- Moonmix end';
 
 export function defaultReaperDir() {
@@ -91,6 +91,8 @@ export class ReaperDaw {
   movePlugin(id, slot, to) { return this.call('movePlugin', { id, slot, position: position(to) ?? 0 }); }
   params(id, slot) { return this.call('params', { id, slot }); }
   setParams(id, slot, changes) { return this.call('setParams', { id, slot, changes }); }
+  savePlugin(id, slot) { return this.call('savePlugin', { id, slot }); }
+  loadPlugin(id, { chunk, name }, slot) { return this.call('loadPlugin', { id, chunk, name, slot }, 120_000); }
   presets(id, slot) { return this.call('presets', { id, slot }); }
   loadPreset(id, slot, name) { return this.call('loadPreset', { id, slot, name }); }
   writeAutomation(id, target, points, label) { return this.call('writeAutomation', { id, target, points, label }); }

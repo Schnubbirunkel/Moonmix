@@ -23,6 +23,12 @@ Moonmix merkt sich jeden Schritt der KI. **Roh**, **Mix** und **Master** schalte
 
 Hast du nach der KI selbst noch etwas geändert, hältst du das mit **Stand speichern** unter einem eigenen Namen fest. Von dort springst du auf „Roh“ und mit einem Klick wieder zurück. Gespeicherte Stände gehören zum Undo-Verlauf der DAW: Änderst du von einem früheren Stand aus etwas, gehen sie verloren. Bevor die KI das tut, fragt Moonmix nach.
 
+## Presets
+
+**Als Preset speichern** hebt einen fertigen Mix, ein Master oder beides für andere Songs auf: Pegel, Panorama, Busse, Sends und Plugins samt Einstellungen. Automation und Instrumente bleiben draußen, einzelne Plugins kannst du abwählen. **Preset anwenden** ordnet die Spuren nach Namen zu, und du kannst jede Zuordnung ändern. Ist ein Plugin schon auf der Spur, bekommt es die gespeicherten Einstellungen, sonst kommt es dazu. Mit „Zurück“ nimmst du alles wieder heraus.
+
+Reaper sichert Plugins vollständig. Luna gibt nur die Stellung der Regler heraus: Geladene Samples oder Impulsantworten sind dort nicht im Preset. Ein Preset gilt für die DAW, in der es entstanden ist.
+
 ## Herunterladen
 
 Auf der [Release-Seite](https://github.com/Schnubbirunkel/Moonmix/releases/latest) gibt es beide Apps. Moonmix muss auf demselben Computer laufen wie deine DAW und braucht Luna ab 3.1.4 oder Reaper ab 6.37.
