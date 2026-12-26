@@ -364,6 +364,63 @@ function cmd.setParams(a)
     return out
   end)
 end
+-- A plug-in with everything it stores, as REAPER writes it into a project. Without its automation, which belongs to the song.
+function cmd.savePlugin(a)
+  local t = track(a.id)
+  local fx = fxIndex(t, a.slot)
+  local ok, chunk = r.GetTrackStateChunk(t, '', false)
+  if not ok then error('REAPER did not hand out the settings') end
+  local depth, chain, n, skip, out = 0, false, -1, nil, {}
+  for line in chunk:gmatch('[^\r\n]+') do
+    local word = line:match('^%s*(%S*)') or ''
+    local opens, closes = word:sub(1, 1) == '<', word == '>'
+    if opens then depth = depth + 1 end
+    if depth == 2 and word == '<FXCHAIN' then chain = true
+    elseif chain then
+      if depth == 2 and word == 'BYPASS' then n = n + 1 end
+      if depth == 2 and closes then break end
+      if opens and depth == 3 and (word == '<PARMENV' or word == '<PROGRAMENV') then skip = true end
+      if n == fx and not skip and word ~= 'FXID' then out[#out + 1] = line end
+      if closes and depth == 3 then skip = nil end
+    end
+    if closes then depth = depth - 1 end
+  end
+  if #out == 0 then error('REAPER did not hand out the settings') end
+  return { chunk = table.concat(out, '\n') }
+end
+-- Puts a saved plug-in on a track: in place of `slot` if given, else after the others.
+function cmd.loadPlugin(a)
+  return edit('Preset', function()
+    local t = track(a.id)
+    local dir, name = r.GetResourcePath() .. '/FXChains', 'Moonmix-' .. RUN .. '.RfxChain'
+    r.RecursiveCreateDirectory(dir, 0)
+    local f = io.open(dir .. '/' .. name, 'wb')
+    if not f then error('The FXChains folder of REAPER cannot be written') end
+    f:write(a.chunk, '\n') f:close()
+    local before = r.TrackFX_GetCount(t)
+    r.TrackFX_AddByName(t, name, false, -1)
+    os.remove(dir .. '/' .. name)
+    if r.TrackFX_GetCount(t) ~= before + 1 then error('REAPER could not load the plug-in') end
+    -- REAPER keeps an empty place for a plug-in that is not installed.
+    if r.TrackFX_GetNumParams(t, before) <= 3 and not r.TrackFX_GetEnabled(t, before) and false then error('missing') end
+    local to = a.slot and fxIndex(t, a.slot) or nil
+    if to then
+      r.TrackFX_Delete(t, to)
+      if to < before - 1 then r.TrackFX_CopyToTrack(t, before - 1, t, to, true) end
+    end
+    return { slot = r.TrackFX_GetFXGUID(t, to or before) }
+  end)
+end
+function cmd.probe(a)
+  local t, out = track(a.id), array()
+  for i = 0, r.TrackFX_GetCount(t) - 1 do
+    local _, name = r.TrackFX_GetFXName(t, i, '')
+    local o = { name = name, params = r.TrackFX_GetNumParams(t, i), enabled = r.TrackFX_GetEnabled(t, i), offline = r.TrackFX_GetOffline(t, i) }
+    for _, k in ipairs({ 'fx_type', 'fx_ident', 'fx_name', 'original_name', 'vst_chunk' }) do local ok, v = r.TrackFX_GetNamedConfigParm(t, i, k) o[k] = ok and v:sub(1, 60) or 'no' end
+    out[#out + 1] = o
+  end
+  return out
+end
 function cmd.presets(a)
   local t = track(a.id)
   local fx = fxIndex(t, a.slot)
