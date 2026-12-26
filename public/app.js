@@ -1,5 +1,7 @@
 import { LANGUAGES } from './i18n.js';
 
+// On the Mac the window itself is glass; see electron/main.js.
+if (/Electron/.test(navigator.userAgent) && /Macintosh/.test(navigator.userAgent)) document.documentElement.classList.add('mac');
 const $ = (s) => document.querySelector(s), token = $('meta[name=token]').content;
 let state, lang = 'de', session, measured = new Map(), loadingRef = 0, measuring = false, moving = false;
 const t = (k) => LANGUAGES[lang][k] ?? LANGUAGES.en[k] ?? k;
@@ -110,6 +112,7 @@ function draw() {
     chip.append(x);
     return chip;
   }), ...(loadingRef ? [el('span', '', t('analysing'))] : []));
+  drawUpdate();
   running();
 }
 function running() {
@@ -258,7 +261,7 @@ $('#open-settings').onclick = async () => {
   f.reaperDir.placeholder = state.reaperDir;
   f.openaiKey.value = ''; f.openaiKey.placeholder = s.hasOpenaiKey ? t('key_saved') : '';
   f.allowInstruments.checked = s.allowInstruments;
-  $('#reaper-note').textContent = $('#models-note').textContent = '';
+  $('#reaper-note').textContent = $('#models-note').textContent = $('#check-note').textContent = '';
   drawSettings();
   dialog.returnValue = '';
   dialog.showModal();
@@ -277,6 +280,50 @@ $('#load-models').onclick = async () => {
   } catch (e) { note('#models-note', problem(e.message)); }
 };
 
+/* ---------- Updates ---------- */
+const sheet = $('#update-dialog'), fill = (key, values) => t(key).replace(/\{(\w)\}/g, (_, k) => values[k]);
+/** Release notes hold German, a line, then English, each with a part about installing that is not needed here. */
+function ownNotes(text) {
+  const parts = text.replace(/\r/g, '').split(/\n---+\n/), own = parts[lang === 'de' ? 0 : 1] ?? parts[0];
+  return own.split(/\n\*\*Install(?:ieren)?\*\*/)[0].split('\n').filter((l) => !/^(##? |!\[)/.test(l)).join('\n').trim();
+}
+function drawUpdate() {
+  const u = state.update, ready = Boolean(u?.latest), working = ['downloading', 'installing'].includes(u?.status);
+  $('#version').hidden = !u;
+  if (!u) return;
+  $('#version-text').textContent = fill('update_version', { v: u.version });
+  $('#update').hidden = !ready;
+  if (!ready) return;
+  $('#update').textContent = u.status === 'downloading' ? `${t('update')} ${u.progress} %` : `${t('update')} ${u.latest}`;
+  $('#update-title').textContent = fill('update_title', { v: u.latest });
+  markdown($('#update-notes'), ownNotes(u.notes));
+  $('#update-progress').hidden = !working;
+  if (u.status === 'installing') $('#update-progress').removeAttribute('value'); else $('#update-progress').value = u.progress ?? 0;
+  const text = u.status === 'downloading' ? fill('update_loading', { p: u.progress }) : u.status === 'installing' ? t('update_installing') : u.error ? problem(u.error) : t('update_restart');
+  $('#update-note').textContent = text;
+  $('#update-note').classList.toggle('bad', Boolean(u.error) && !working);
+  $('#update-now').disabled = working;
+}
+$('#update').onclick = () => { drawUpdate(); sheet.showModal(); };
+$('#update-later').onclick = () => sheet.close();
+$('#update-now').onclick = async () => { try { await api('POST', 'update'); } catch (e) { state.update.error = e.message; drawUpdate(); } };
+$('#check-update').onclick = async () => {
+  const button = $('#check-update'), box = $('#check-note');
+  button.disabled = true; box.className = 'note'; box.textContent = t('update_checking');
+  try {
+    state.update = (await api('POST', 'update-check')).update;
+    drawUpdate();
+    if (state.update.latest) { box.textContent = ''; sheet.showModal(); } else note('#check-note', t('update_current'), true);
+  } catch (e) { note('#check-note', problem(e.message)); }
+  button.disabled = false;
+};
+// The conversation runs behind the glass of the input field, so it needs to know its height.
+new ResizeObserver(() => {
+  const log = $('#log'), end = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  $('#chat').style.setProperty('--dock', `${$('#dock').offsetHeight}px`);
+  if (end) log.scrollTop = log.scrollHeight;
+}).observe($('#dock'));
+
 /* ---------- Start ---------- */
 state = await api('GET', 'state');
 redraw();
@@ -285,7 +332,7 @@ let refresh;
 const events = new EventSource(`/api/events?token=${token}`);
 events.onmessage = ({ data }) => {
   const e = JSON.parse(data);
-  if (e.type === 'text') { state.log.push(e); onText(e); } else if (e.type === 'running') { state.running = e.running; if (e.history) state.history = e.history; running(); } else if (e.type === 'measured') { for (const r of e.rows) measured.set(r.name, r); drawSession(); } else if (e.type === 'session_changed') { state.history = e.history; drawHistory(); for (const m of measured.values()) m.stale = true; clearTimeout(refresh); refresh = setTimeout(loadSession, 1200); } else add(e);
+  if (e.type === 'update') { state.update = e.update; drawUpdate(); } else if (e.type === 'text') { state.log.push(e); onText(e); } else if (e.type === 'running') { state.running = e.running; if (e.history) state.history = e.history; running(); } else if (e.type === 'measured') { for (const r of e.rows) measured.set(r.name, r); drawSession(); } else if (e.type === 'session_changed') { state.history = e.history; drawHistory(); for (const m of measured.values()) m.stale = true; clearTimeout(refresh); refresh = setTimeout(loadSession, 1200); } else add(e);
 };
 let lost = false;
 events.onerror = () => { lost = true; };

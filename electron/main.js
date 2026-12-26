@@ -1,13 +1,14 @@
 // The desktop app: Moonmix in its own window. The program itself is the same as `npm start`.
-import { app, BrowserWindow, Menu, dialog, shell } from 'electron';
+import { app, BrowserWindow, Menu, dialog, nativeTheme, shell } from 'electron';
 import { execFile } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { App } from '../src/app.js';
 import { Store } from '../src/config.js';
+import { Updater, installMac, installWindows } from '../src/update.js';
 
-const MAC = process.platform === 'darwin', demo = process.argv.includes('--demo');
+const MAC = process.platform === 'darwin', WIN = process.platform === 'win32', demo = process.argv.includes('--demo');
 const store = new Store(demo ? mkdtempSync(join(tmpdir(), 'moonmix-demo-')) : undefined);
 // Window data goes beside our own files, not between them.
 app.setPath('userData', join(store.dir, 'window'));
@@ -38,6 +39,14 @@ function terminalPath() {
   });
 }
 
+async function install(file, version) {
+  if (WIN) return installWindows(file);
+  try { await installMac(file, version); } catch (e) {
+    if (e.message === 'update_manual') void shell.openPath(file); // Then the user drags it over by hand, as on the first day.
+    throw e;
+  }
+}
+
 async function start() {
   const daws = {};
   if (demo) daws.luna = await (await import('../src/demo.js')).demoDaw();
@@ -48,10 +57,19 @@ async function start() {
     dialog.showErrorBox('Moonmix', say('Moonmix läuft schon, vermutlich noch die alte Version im Browser. Schließ ihr Terminalfenster und starte die App neu.', 'Moonmix is already running, probably the old browser version. Close its terminal window and start the app again.'));
     return app.exit(1);
   }
+  const feed = process.env.MOONMIX_UPDATE_FEED; // Used by the tests.
+  if ((MAC || WIN) && app.isPackaged && (!demo || feed)) {
+    moonmix.useUpdater(new Updater({ version: app.getVersion(), dir: join(store.dir, 'update'), feed, install, quit: () => { closing = true; app.quit(); } }));
+    moonmix.updater.start();
+  }
   menu();
+  nativeTheme.themeSource = 'dark';
+  // On the Mac the system blurs what lies behind the window. Elsewhere the page paints its own backdrop.
+  const glass = MAC ? { titleBarStyle: 'hidden', titleBarOverlay: { height: 56 }, trafficLightPosition: { x: 20, y: 21 }, vibrancy: 'under-window', visualEffectState: 'active', backgroundColor: '#00000000' }
+    : { backgroundColor: '#111821', ...(WIN && { titleBarStyle: 'hidden', titleBarOverlay: { color: '#00000000', symbolColor: '#eef0f4', height: 56 } }) };
   const home = `http://127.0.0.1:${moonmix.port}/`;
   win = new BrowserWindow({
-    width: 1280, height: 860, minWidth: 420, minHeight: 560, title: 'Moonmix', backgroundColor: '#1b1e22', show: false, autoHideMenuBar: true,
+    width: 1280, height: 860, minWidth: 420, minHeight: 560, title: 'Moonmix', show: false, autoHideMenuBar: true, ...glass,
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   // Only our own page lives in this window. Links open in the normal browser.

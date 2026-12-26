@@ -31,6 +31,10 @@ Auf der [Release-Seite](https://github.com/Schnubbirunkel/Moonmix/releases/lates
 
 **Reaper** braucht einmalig die Brücke: Einstellungen > „Reaper-Brücke installieren“, dann Reaper neu starten. Luna braucht nichts weiter.
 
+## Updates
+
+Moonmix sucht beim Start und danach alle sechs Stunden auf GitHub nach einer neuen Version. Gibt es eine, erscheint oben der Knopf „Update“. Ein Klick lädt sie, tauscht die App aus und startet sie neu. Von Hand suchst du in den Einstellungen unter „Updates“. Die Versionen bis 0.2.0 können das noch nicht, dort lädst du die neue App einmal selbst herunter.
+
 ## KI verbinden
 
 | KI | Was du brauchst | API-Schlüssel |

@@ -1,6 +1,7 @@
 // Starts the packaged app with the demo song and clicks through it. Usage: node test/app/run.js <program> <screenshot folder>
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron } from 'playwright';
@@ -36,6 +37,11 @@ await page.waitForSelector('#history:not([hidden])');
 await page.click('#history summary');
 await page.waitForTimeout(2500);
 await page.screenshot({ path: join(out, 'moonmix.png') });
+// The real screen as well: the page alone shows neither the window buttons nor the glass of the Mac.
+try {
+  if (process.platform === 'darwin') execFileSync('/usr/sbin/screencapture', ['-x', join(out, 'bildschirm.png')], { timeout: 20_000 });
+  else if (process.platform === 'win32') writeFileSync(join(out, 'bildschirm.png'), Buffer.from(await app.evaluate(async ({ desktopCapturer }) => (await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1920, height: 1080 } }))[0].thumbnail.toPNG().toString('base64')), 'base64'));
+} catch (e) { console.log(`No picture of the screen: ${e.message}`); }
 const vocal = () => page.locator('.channel', { hasText: 'Vocal' }).innerText();
 assert.match(await vocal(), /-1,5 dB/);
 await page.click('[data-go=back]');

@@ -31,6 +31,8 @@ export class App {
     this.toolbox = new Toolbox({ history: this.history, getDaw: async () => this.daw(), settings: () => store.settings, references: () => store.references, onEvent: (e) => this.onTool(e), ...toolbox });
     this.newChat();
   }
+  /** Only the desktop app can replace itself, so it brings the updater. */
+  useUpdater(updater) { this.updater = Object.assign(updater, { busy: () => Boolean(this.running), send: (e) => this.send(e) }); }
   daw() {
     const id = this.store.settings.daw;
     return (this.daws[id] ??= id === 'reaper' ? new ReaperDaw({ reaperDir: this.store.settings.reaperDir || defaultReaperDir() }) : new LunaDaw());
@@ -134,7 +136,7 @@ export class App {
     const daw = this.store.settings.daw;
     const s = this.store.settings;
     return {
-      settings: this.publicSettings(), references: this.store.references, log: this.log, running: Boolean(this.running), history: this.history.key?.startsWith(`${daw}:`) ? this.history.view() : null, demo: this.demo,
+      settings: this.publicSettings(), references: this.store.references, log: this.log, running: Boolean(this.running), update: this.updater?.view() ?? null, history: this.history.key?.startsWith(`${daw}:`) ? this.history.view() : null, demo: this.demo,
       reaperDir: defaultReaperDir(), platform: process.platform,
       providers: { claude: Boolean(claude.find(s)), agy: Boolean(gemini.find(s)), agySetUp: gemini.isSetUp(this.mcpUrl) },
     };
@@ -147,6 +149,8 @@ export class App {
     'POST chat': (b) => { const text = String(b.text ?? '').trim(); if (!text) throw new Error('empty'); if (this.running) throw new Error('busy'); void this.chat(text); },
     'POST stop': () => { this.running?.abort(); },
     'POST new': () => { if (this.running) throw new Error('busy'); this.newChat(); return this.state(); },
+    'POST update-check': async () => { await this.updater?.check(); return this.state(); },
+    'POST update': () => { if (!this.updater) throw new Error('not found'); if (this.running) throw new Error('busy'); void this.updater.update(); },
     'POST goto': (b) => this.goTo(b.index),
     'POST measure': async () => { await this.toolbox.call('measure', {}); },
     'POST settings': (b) => {
@@ -203,7 +207,7 @@ export class App {
     }
     const file = path === '/' ? 'index.html' : path.slice(1);
     if (!['index.html', 'app.js', 'i18n.js', 'style.css', 'icon.svg'].includes(file)) return res.writeHead(404).end();
-    const security = { 'x-frame-options': 'DENY', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store', 'content-security-policy': "default-src 'self'; media-src blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" };
+    const security = { 'x-frame-options': 'DENY', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store', 'content-security-policy': "default-src 'self'; img-src 'self' data:; media-src blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" };
     const content = readFileSync(join(PUBLIC, file));
     if (file === 'index.html') return res.writeHead(200, { ...security, 'content-type': 'text/html; charset=utf-8' }).end(content.toString().replace('__TOKEN__', this.store.settings.token));
     return res.writeHead(200, { ...security, 'content-type': `${TYPES[extname(file)]}; charset=utf-8` }).end(content);

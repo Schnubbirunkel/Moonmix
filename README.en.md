@@ -31,6 +31,10 @@ Both apps are on the [release page](https://github.com/Schnubbirunkel/Moonmix/re
 
 **REAPER** needs the bridge once: Settings > "Install Reaper bridge", then restart REAPER. LUNA needs nothing else.
 
+## Updates
+
+Moonmix looks for a new version on GitHub when it starts and every six hours after that. If there is one, an "Update" button appears at the top. One click downloads it, replaces the app and restarts it. To check by hand, open "Updates" in the settings. Versions up to 0.2.0 cannot do this yet, so download the new app yourself once.
+
 ## Connect an AI
 
 | AI | What you need | API key |

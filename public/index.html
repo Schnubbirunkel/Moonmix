@@ -9,11 +9,13 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<div id="backdrop"></div>
 <header>
-  <img src="/icon.svg" alt="" width="30" height="30"><strong>Moonmix</strong>
+  <img src="/icon.svg" alt="" width="28" height="28"><strong>Moonmix</strong>
   <div class="segment" id="daw" role="group"><button data-daw="luna">Luna</button><button data-daw="reaper">Reaper</button></div>
   <button id="status" class="status" data-title="refresh"><i></i><span></span></button>
   <span class="space"></span>
+  <button id="update" class="main" hidden></button>
   <label class="pick"><span data-t="ai"></span><select id="provider"><option value="claude">Claude</option><option value="gemini">Gemini</option><option value="openai" data-t="own_server"></option></select></label>
   <button id="lang" class="quiet"></button>
   <button id="open-settings" class="quiet" data-t="settings"></button>
@@ -21,6 +23,7 @@
 <main>
   <section id="chat">
     <div id="log" aria-live="polite"></div>
+    <div id="dock">
     <div id="refs"></div>
     <form id="composer">
       <div class="actions" id="actions"></div>
@@ -33,6 +36,7 @@
         <button id="send" class="main" data-t="send"></button>
       </div>
     </form>
+    </div>
   </section>
   <section id="session">
     <div class="head"><h2 id="session-name"></h2><p id="session-info"></p></div>
@@ -46,6 +50,15 @@
   </section>
 </main>
 <div id="drop" hidden><p data-t="drop"></p></div>
+<dialog id="update-dialog">
+  <div class="sheet">
+    <h2 id="update-title"></h2>
+    <div id="update-notes" class="text"></div>
+    <progress id="update-progress" max="100" hidden></progress>
+    <p id="update-note" class="note" role="status"></p>
+    <menu><button id="update-later" class="quiet" data-t="later"></button><button id="update-now" class="main" data-t="update_now"></button></menu>
+  </div>
+</dialog>
 <dialog id="settings">
   <form method="dialog">
     <h2 data-t="settings"></h2>
@@ -73,6 +86,10 @@
     </fieldset>
     <fieldset><legend data-t="limits"></legend>
       <label class="check"><input type="checkbox" name="allowInstruments"><span data-t="allow_instruments"></span></label>
+    </fieldset>
+    <fieldset id="version" hidden><legend data-t="updates"></legend>
+      <p id="version-text"></p>
+      <button type="button" id="check-update" data-t="update_check"></button><p class="note" id="check-note" role="status"></p>
     </fieldset>
     <menu><button value="cancel" class="quiet" data-t="cancel"></button><button value="save" class="main" data-t="save"></button></menu>
   </form>
